@@ -155,7 +155,8 @@ class _SubstitutionSheetBody extends ConsumerWidget {
               final isCompletelyEmpty =
                   catalogItems.isEmpty &&
                   aiItems.isEmpty &&
-                  aiState is! SubstituteAiLoading;
+                  aiState is! SubstituteAiLoading &&
+                  aiState is! SubstituteAiError;
 
               if (isCompletelyEmpty) {
                 return Center(
@@ -289,6 +290,20 @@ class _SubstitutionSheetBody extends ConsumerWidget {
                   _onSelectSuggestion(context, ref, selected),
             ),
         ],
+
+        if (catalogItems.isEmpty && aiItems.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+            child: Center(
+              child: Text(
+                'Nenhuma substituição disponível no momento.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -485,8 +500,7 @@ class _SubstituteCard extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              suggestion.name +
-                  (suggestion.isSelectable ? '' : ' (fora do catálogo)'),
+              suggestion.name,
               style: theme.textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w600,
                 color: isSelectable

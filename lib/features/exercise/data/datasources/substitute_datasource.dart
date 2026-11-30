@@ -87,10 +87,17 @@ class SubstituteSuggestion {
   }
 
   factory SubstituteSuggestion.fromJson(Map<String, dynamic> json) {
+    final effectiveId =
+        (json['id'] as String?)?.trim() ??
+        (json['matched_id'] as String?)?.trim() ??
+        '';
     return SubstituteSuggestion(
-      id: json['id'] as String? ?? '',
-      externalId: json['external_id'] as String?,
-      name: json['name'] as String? ?? '',
+      id: effectiveId,
+      externalId:
+          (json['external_id'] as String?) ??
+          (json['matched_external_id'] as String?),
+      name:
+          (json['name'] as String?) ?? (json['matched_name'] as String?) ?? '',
       equipment: json['equipment'] as String?,
       imageUrl: json['image_url'] as String?,
       reason: json['reason'] as String?,
@@ -163,6 +170,7 @@ class SubstituteDatasource {
   }
 
   /// Chama a Edge Function `suggest-substitute` diretamente via LLM.
+  /// Descarta sugestões sem `matched_id` válido.
   Future<List<SubstituteSuggestion>> getAiSubstitutes(String exerciseId) async {
     try {
       final res = await _client.functions.invoke(
@@ -170,8 +178,14 @@ class SubstituteDatasource {
         body: {'exercise_id': exerciseId},
       );
       final data = Map<String, dynamic>.from(res.data as Map);
-      return ((data['substitutes'] as List?) ?? [])
-          .cast<Map<String, dynamic>>()
+      final rawList = ((data['substitutes'] as List?) ?? [])
+          .cast<Map<String, dynamic>>();
+
+      return rawList
+          .where((json) {
+            final matchedId = json['matched_id'];
+            return matchedId is String && matchedId.trim().isNotEmpty;
+          })
           .map(SubstituteSuggestion.fromLlmJson)
           .toList();
     } on FunctionException catch (e) {

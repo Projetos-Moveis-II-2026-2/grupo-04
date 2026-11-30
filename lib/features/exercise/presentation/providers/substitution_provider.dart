@@ -121,6 +121,12 @@ class SubstituteAiNotifier extends Notifier<SubstituteAiState> {
         userId: userId,
       );
       if (!ref.mounted) return;
+      if (results.isEmpty) {
+        state = const SubstituteAiError(
+          'Nenhuma sugestão encontrada no catálogo para este exercício.',
+        );
+        return;
+      }
       state = SubstituteAiData(results);
     } on SubstituteException catch (e) {
       if (!ref.mounted) return;

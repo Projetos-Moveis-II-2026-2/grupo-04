@@ -68,7 +68,10 @@ class SubstituteRepositoryImpl implements ISubstituteRepository {
     final now = _now().toUtc();
     final hit = _findCached(userId: effectiveUserId, keys: [exerciseId]);
     if (hit != null && hit.isFreshAt(now)) {
-      return _decodeSuggestions(hit.data);
+      final suggestions = _decodeSuggestions(hit.data);
+      if (suggestions.isNotEmpty) {
+        return suggestions;
+      }
     }
     return null;
   }
@@ -92,8 +95,10 @@ class SubstituteRepositoryImpl implements ISubstituteRepository {
     );
     if (localHit != null && localHit.isFreshAt(now)) {
       final suggestions = _decodeSuggestions(localHit.data);
-      final localized = await _localizeSuggestions(suggestions);
-      return localized;
+      if (suggestions.isNotEmpty) {
+        final localized = await _localizeSuggestions(suggestions);
+        return localized;
+      }
     }
 
     // 2. Resolve UUID canônico com fallback remoto se necessário
@@ -118,8 +123,10 @@ class SubstituteRepositoryImpl implements ISubstituteRepository {
       );
       if (remoteHit != null && remoteHit.isFreshAt(now)) {
         final suggestions = _decodeSuggestions(remoteHit.data);
-        final localized = await _localizeSuggestions(suggestions);
-        return localized;
+        if (suggestions.isNotEmpty) {
+          final localized = await _localizeSuggestions(suggestions);
+          return localized;
+        }
       }
     }
 
@@ -131,18 +138,21 @@ class SubstituteRepositoryImpl implements ISubstituteRepository {
         SharedPreferencesAiResponseCache.defaultTtl,
       );
 
-      final payload = {
-        'substitutes': suggestions.map((s) => s.toJson()).toList(),
-      };
+      // Não grava resposta vazia no cache
+      if (suggestions.isNotEmpty) {
+        final payload = {
+          'substitutes': suggestions.map((s) => s.toJson()).toList(),
+        };
 
-      await _writeCache(
-        userId: effectiveUserId,
-        rawExerciseId: exerciseId,
-        resolvedUuid: resolvedUuid,
-        data: payload,
-        fetchedAt: fetchedAt,
-        nextAvailableAt: nextAvailableAt,
-      );
+        await _writeCache(
+          userId: effectiveUserId,
+          rawExerciseId: exerciseId,
+          resolvedUuid: resolvedUuid,
+          data: payload,
+          fetchedAt: fetchedAt,
+          nextAvailableAt: nextAvailableAt,
+        );
+      }
 
       final localized = await _localizeSuggestions(suggestions);
       return localized;
@@ -155,8 +165,10 @@ class SubstituteRepositoryImpl implements ISubstituteRepository {
       );
       if (saved != null) {
         final suggestions = _decodeSuggestions(saved.data);
-        final localized = await _localizeSuggestions(suggestions);
-        return localized;
+        if (suggestions.isNotEmpty) {
+          final localized = await _localizeSuggestions(suggestions);
+          return localized;
+        }
       }
       throw SubstituteException(
         SubstituteErrorKind.rateLimited,
@@ -305,6 +317,7 @@ class SubstituteRepositoryImpl implements ISubstituteRepository {
           return null;
         })
         .whereType<SubstituteSuggestion>()
+        .where((s) => s.id.trim().isNotEmpty)
         .toList();
   }
 
