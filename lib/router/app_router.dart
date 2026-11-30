@@ -17,6 +17,7 @@ import '../features/exercise/presentation/pages/exercise_details_page.dart';
 import '../features/exercise/presentation/pages/exercise_library_page.dart';
 import '../features/profile/presentation/pages/onboarding_page.dart';
 import '../features/profile/presentation/providers/profile_providers.dart';
+import '../features/progress/presentation/pages/exercise_progress_detail_page.dart';
 import '../features/progress/presentation/pages/progress_page.dart';
 import '../features/water/presentation/pages/water_history_page.dart';
 import '../features/workout/domain/entities/workout_template_entity.dart';
@@ -239,6 +240,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/progress',
                 builder: (context, state) => const ProgressPage(),
+                routes: [
+                  GoRoute(
+                    path: 'exercise/:id',
+                    builder: (context, state) {
+                      final id = state.pathParameters['id'] ?? '';
+                      final name = state.uri.queryParameters['name'];
+                      return ExerciseProgressDetailPage(
+                        exerciseId: id,
+                        initialExerciseName: name,
+                      );
+                    },
+                  ),
+                ],
               ),
             ],
           ),
