@@ -5,8 +5,7 @@ Este diretório contém os vetores SVG do Storyset utilizados no fluxo de autent
 ## Fonte e Licença
 
 - **Origem**: [Storyset](https://storyset.com) (Freepik Company, S.L.)
-- **Estilo**: Pana
-- **Cor principal aplicada**: `#2E7D32` (alinhada à cor semente `AppColors.seed` do Olimpus, substituindo o tom coral padrão `#FF725E`)
+- **Cor principal aplicada**: `#2E7D32` (alinhada à cor semente `AppColors.seed` do Olimpus, substituindo a cor principal original)
 
 ### Termos de Uso e Pendência de Licença
 
@@ -21,12 +20,12 @@ Conforme os termos oficiais do Storyset ([storyset.com/terms](https://storyset.c
 
 ## Mapeamento de Arquivos e Fontes Oficiais
 
-| Arquivo Local | Tela de Uso | Título / Página Oficial Storyset | URL Direta no CDN Oficial (Freepik Labs) |
+| Arquivo Local | Tela de Uso | Descrição | URL no CDN (Freepik Labs) |
 | :--- | :--- | :--- | :--- |
-| `auth_login.svg` | `login_page.dart` | [Login (Pana)](https://storyset.com/illustration/login/pana) | `https://stories.freepiklabs.com/storage/28510/Login-PANA-01.svg` |
-| `auth_register.svg` | `register_page.dart` | [Sign up (Pana)](https://storyset.com/illustration/sign-up/pana) | `https://stories.freepiklabs.com/storage/53443/Sign-up-01.svg` |
-| `auth_forgot_password.svg` | `forgot_password_page.dart` (envio) | [Forgot password (Pana)](https://storyset.com/illustration/forgot-password/pana) | `https://stories.freepiklabs.com/storage/2352/Forgot-password-01.svg` |
-| `auth_confirmation.svg` | `confirmation_pending_page.dart` e `forgot_password_page.dart` (sucesso) | [Confirmed (Pana)](https://storyset.com/illustration/confirmed/pana) | `https://stories.freepiklabs.com/storage/1572/Confirmed-01-01.svg` |
-| `auth_reset_password.svg` | `reset_password_page.dart` | [Reset password (Pana)](https://storyset.com/illustration/reset-password/pana) | `https://stories.freepiklabs.com/storage/53448/Reset-password-01.svg` |
+| `auth_login.svg` | `login_page.dart` | Pessoa agachando com barra, [Workout (Rafiki)](https://storyset.com/illustration/workout/rafiki) | `https://stories.freepiklabs.com/storage/2077/208-Workout_Artboard-1.svg` |
+| `auth_register.svg` | `register_page.dart` | Pessoa correndo, [Jogging (Rafiki)](https://storyset.com/illustration/jogging/rafiki) | `https://stories.freepiklabs.com/storage/1199/15-Jogging_Artboard-1.svg` |
+| `auth_forgot_password.svg` | `forgot_password_page.dart` (envio) | Pessoa com cartas e caixa de correio, [Mailbox (Rafiki)](https://storyset.com/illustration/mailbox/rafiki) | `https://stories.freepiklabs.com/storage/1237/Mailbox-01.svg` |
+| `auth_confirmation.svg` | `confirmation_pending_page.dart` e `forgot_password_page.dart` (sucesso) | Pessoa no notebook com envelope, [Mail sent (Pana)](https://storyset.com/illustration/mail-sent/pana) | `https://stories.freepiklabs.com/storage/1319/Mail-sent_Mesa-de-trabajo-1.svg` |
+| `auth_reset_password.svg` | `reset_password_page.dart` | Pessoa correndo com um cachorro, [Jogging (Pana)](https://storyset.com/illustration/jogging/pana) | `https://stories.freepiklabs.com/storage/1399/Jogging-01.svg` |
 
 Todos os arquivos foram baixados diretamente do CDN oficial (`stories.freepiklabs.com`) sem necessidade de criação de conta, cobrança ou contorno de mecanismos de proteção.
