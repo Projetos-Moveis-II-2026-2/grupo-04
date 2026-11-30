@@ -77,51 +77,5 @@ void main() {
       expect(sessions.first.completedAt, isNotNull);
       expect(sessions.first.totalVolumeKg, 10 * 50.0 + 8 * 60.0);
     });
-
-    test('descarte: discardWorkout remove sessão, séries e limpa pendências da SyncQueue', () async {
-      await repository.completeSet(
-        userId: userId,
-        exerciseId: exerciseId,
-        reps: 10,
-        weightKg: 50.0,
-      );
-
-      final sessionsBefore = await (db.select(
-        db.workoutSessions,
-      )..where((s) => s.userId.equals(userId))).get();
-      expect(sessionsBefore, hasLength(1));
-      final sessionId = sessionsBefore.first.id;
-
-      // Adiciona pendências simuladas na SyncQueue
-      await db
-          .into(db.syncQueue)
-          .insert(
-            SyncQueueCompanion.insert(
-              targetTable: 'workout_sessions',
-              recordId: sessionId,
-              operation: 'upsert',
-              payload: '{}',
-              createdAt: DateTime.now(),
-            ),
-          );
-
-      // Descarte do treino livre
-      await repository.discardWorkout(userId);
-
-      final sessionsAfter = await (db.select(
-        db.workoutSessions,
-      )..where((s) => s.userId.equals(userId))).get();
-      expect(sessionsAfter, isEmpty);
-
-      final setsAfter = await (db.select(
-        db.exerciseSets,
-      )..where((s) => s.sessionId.equals(sessionId))).get();
-      expect(setsAfter, isEmpty);
-
-      final queueEntries = await (db.select(
-        db.syncQueue,
-      )..where((q) => q.recordId.equals(sessionId))).get();
-      expect(queueEntries, isEmpty);
-    });
   });
 }

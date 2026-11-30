@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -460,7 +461,7 @@ void main() {
       expect(row.completedAt, isNull);
     });
 
-    test('descarte local e SyncQueue quando a sessão ainda não foi sincronizada (offline)', () async {
+    test('descarte de sessão nunca enviada (offline): limpa upserts e enfileira delete idempotente', () async {
       final id = await repository.startSession(
         userId: userId,
         template: template,
@@ -490,35 +491,25 @@ void main() {
       )..where((s) => s.sessionId.equals(id))).get();
       expect(localSets, isEmpty);
 
-      // 2. SyncQueue limpa: pendências removidas, sem nada a enviar para o servidor
+      // 2. Na SyncQueue: upserts antigos foram limpos e apenas o delete idempotente da sessão está na fila
       entries = await queue();
-      expect(entries.where((e) => e.recordId == id), isEmpty);
-      for (final s in session.exercises.expand((e) => e.sets)) {
-        expect(entries.where((e) => e.recordId == s.id), isEmpty);
-      }
+      expect(entries.map((e) => (e.targetTable, e.operation)), [
+        ('workout_sessions', 'delete'),
+      ]);
+      expect(entries.single.recordId, id);
     });
 
-    test('descarte quando a sessão JÁ estava sincronizada no backend: enfileira deletes na ordem de FK', () async {
+    test('descarte de sessão enviada e alterada offline (synced false): sempre enfileira delete da sessão', () async {
       final id = await repository.startSession(
         userId: userId,
         template: template,
       );
-      final session = await current(id);
-      final firstSet = session.exercises.first.sets.first;
 
-      // Simula que a sessão e uma série já foram enviadas com sucesso ao Supabase (synced = true)
+      // Simula que a sessão já subiu para o Supabase, mas uma edição offline marcou synced = false
       await (db.update(db.workoutSessions)..where((s) => s.id.equals(id)))
-          .write(const WorkoutSessionsCompanion(synced: Value(true)));
-      await (db.update(
-        db.exerciseSets,
-      )..where((s) => s.id.equals(firstSet.id))).write(
-        const ExerciseSetsCompanion(
-          completed: Value(true),
-          synced: Value(true),
-        ),
-      );
+          .write(const WorkoutSessionsCompanion(synced: Value(false)));
 
-      // Limpa a fila antes do descarte para validar as novas entradas geradas
+      // Limpa a fila antes do descarte
       await (db.delete(db.syncQueue)).go();
 
       // Descarte
@@ -530,15 +521,68 @@ void main() {
       )..where((s) => s.id.equals(id))).get();
       expect(localSessions, isEmpty);
 
-      // Na SyncQueue: foram enfileirados os deletes
-      // Ordem por chave estrangeira: exercise_sets antes de workout_sessions
+      // Na SyncQueue: delete da sessão foi enfileirado mesmo com synced=false
       final entries = await queue();
       expect(entries.map((e) => (e.targetTable, e.operation)), [
-        ('exercise_sets', 'delete'),
         ('workout_sessions', 'delete'),
       ]);
-      expect(entries.first.recordId, firstSet.id);
-      expect(entries.last.recordId, id);
+      expect(entries.single.recordId, id);
+    });
+
+    test('flush concorrente: delete enfileirado durante upsert em andamento é processado e não fica parado', () async {
+      final onlineGateway = _MockSyncGateway();
+      final operations = <(String, String, String)>[];
+      final upsertStarted = Completer<void>();
+      final canFinishUpsert = Completer<void>();
+
+      when(() => onlineGateway.upsert(any(), any())).thenAnswer((inv) async {
+        final table = inv.positionalArguments[0] as String;
+        final payload = inv.positionalArguments[1] as Map<String, dynamic>;
+        operations.add((table, payload['id'] as String, 'upsert'));
+        if (!upsertStarted.isCompleted) {
+          upsertStarted.complete();
+        }
+        await canFinishUpsert.future;
+      });
+
+      when(() => onlineGateway.delete(any(), any())).thenAnswer((inv) async {
+        final table = inv.positionalArguments[0] as String;
+        final recordId = inv.positionalArguments[1] as String;
+        operations.add((table, recordId, 'delete'));
+      });
+
+      final dynamicQueue = SyncQueueService(db, gateway: onlineGateway);
+      final dynamicRepo = WorkoutSessionRepositoryImpl(
+        localDataSource: WorkoutSessionLocalDataSource(db),
+        syncQueueService: dynamicQueue,
+      );
+
+      // Inicia a sessão - dispara upsert no gateway que fica pausado
+      final sessionId = await dynamicRepo.startSession(
+        userId: userId,
+        template: template,
+      );
+      await upsertStarted.future;
+
+      // Enquanto o upsert ainda está em voo, o usuário descarta o treino
+      final discardFuture = dynamicRepo.discardSession(sessionId);
+
+      // Libera o término do upsert
+      canFinishUpsert.complete();
+      await discardFuture;
+
+      // Aguarda o término da drenagem
+      await dynamicQueue.processQueue();
+
+      // A fila deve estar totalmente vazia (o delete foi processado após o upsert)
+      final entries = await queue();
+      expect(entries, isEmpty);
+
+      // O gateway recebeu primeiro o upsert e logo depois o delete da sessão
+      expect(operations.where((op) => op.$1 == 'workout_sessions'), [
+        ('workout_sessions', sessionId, 'upsert'),
+        ('workout_sessions', sessionId, 'delete'),
+      ]);
     });
 
     test(
