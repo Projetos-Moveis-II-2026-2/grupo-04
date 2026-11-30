@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:olimpus/core/database/app_database.dart';
+import 'package:olimpus/core/database/exercise_uuid_resolver.dart';
 import 'package:olimpus/core/database/sync/sync_queue_service.dart';
 import 'package:olimpus/features/workout/data/datasources/workout_session_local_datasource.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_session_entity.dart';
@@ -15,6 +16,7 @@ class WorkoutSessionRepositoryImpl implements IWorkoutSessionRepository {
   WorkoutSessionRepositoryImpl({
     required this._localDataSource,
     required this._syncQueueService,
+    this._exerciseUuidResolver,
   });
 
   static const _sessionsTable = 'workout_sessions';
@@ -22,6 +24,7 @@ class WorkoutSessionRepositoryImpl implements IWorkoutSessionRepository {
 
   final WorkoutSessionLocalDataSource _localDataSource;
   final SyncQueueService _syncQueueService;
+  final IExerciseUuidResolver? _exerciseUuidResolver;
 
   @override
   Future<String> startSession({
@@ -53,11 +56,20 @@ class WorkoutSessionRepositoryImpl implements IWorkoutSessionRepository {
     final saved = await _localDataSource.updateSet(set);
     await _localDataSource.clearPendingSync(_setsTable, saved.id);
     if (saved.completed) {
+      // Offline-first: tenta traduzir slug -> UUID apenas pelo banco local,
+      // sem depender de rede e sem alterar o exerciseId gravado localmente.
+      // Se ainda for slug, o SupabaseSyncGateway resolve no momento do flush.
+      final remoteExerciseId =
+          await _exerciseUuidResolver?.resolve(
+            saved.exerciseId,
+            allowRemote: false,
+          ) ??
+          saved.exerciseId;
       await _syncQueueService.enqueue(
         _setsTable,
         saved.id,
         'upsert',
-        _setPayload(saved),
+        _setPayload(saved, exerciseId: remoteExerciseId),
       );
     } else {
       await _syncQueueService.enqueue(
@@ -105,10 +117,13 @@ class WorkoutSessionRepositoryImpl implements IWorkoutSessionRepository {
     );
   }
 
-  Map<String, dynamic> _setPayload(ExerciseSet s) => <String, dynamic>{
+  Map<String, dynamic> _setPayload(
+    ExerciseSet s, {
+    required String exerciseId,
+  }) => <String, dynamic>{
     'id': s.id,
     'session_id': s.sessionId,
-    'exercise_id': s.exerciseId,
+    'exercise_id': exerciseId,
     'set_number': s.setNumber,
     'weight_kg': s.weightKg ?? 0,
     'reps': s.reps ?? 0,

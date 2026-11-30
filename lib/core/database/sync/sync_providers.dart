@@ -1,16 +1,36 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:olimpus/core/database/exercise_uuid_resolver.dart';
 import 'package:olimpus/core/providers.dart';
 import 'package:olimpus/core/database/sync/initial_sync_service.dart';
 import 'package:olimpus/core/database/sync/sync_queue_service.dart';
 import 'package:olimpus/core/database/sync/sync_remote_gateway.dart';
+import 'package:olimpus/features/workout/data/datasources/exercise_catalog_remote_datasource.dart';
 import 'package:olimpus/features/workout/data/datasources/supabase_workout_datasource.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+final exerciseCatalogRemoteDataSourceProvider =
+    Provider<IExerciseCatalogRemoteDataSource>((ref) {
+      return SupabaseExerciseCatalogRemoteDataSource(
+        ref.watch(supabaseClientProvider),
+      );
+    });
+
+/// Resolvedor único e reutilizável de ID local/slug -> UUID remoto de exercício.
+final exerciseUuidResolverProvider = Provider<IExerciseUuidResolver>((ref) {
+  return ExerciseUuidResolver(
+    ref.watch(appDatabaseProvider),
+    remoteDataSource: ref.watch(exerciseCatalogRemoteDataSourceProvider),
+  );
+});
+
 final syncRemoteGatewayProvider = Provider<SyncRemoteGateway>((ref) {
-  return SupabaseSyncGateway(ref.watch(supabaseClientProvider));
+  return SupabaseSyncGateway(
+    ref.watch(supabaseClientProvider),
+    exerciseUuidResolver: ref.watch(exerciseUuidResolverProvider),
+  );
 });
 
 final syncQueueServiceProvider = Provider<SyncQueueService>((ref) {

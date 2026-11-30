@@ -5,9 +5,11 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:olimpus/core/database/app_database.dart';
+import 'package:olimpus/core/database/exercise_uuid_resolver.dart';
 import 'package:olimpus/core/database/sync/sync_queue_service.dart';
 import 'package:olimpus/core/database/sync/sync_remote_gateway.dart';
 import 'package:olimpus/core/utils/uuid_v4.dart';
+import 'package:olimpus/features/workout/data/datasources/exercise_catalog_remote_datasource.dart';
 import 'package:olimpus/features/workout/data/datasources/workout_session_local_datasource.dart';
 import 'package:olimpus/features/workout/data/datasources/workout_template_local_datasource.dart';
 import 'package:olimpus/features/workout/data/repositories/workout_session_repository_impl.dart';
@@ -17,6 +19,9 @@ import 'package:olimpus/features/workout/domain/entities/workout_template_entity
 import 'package:olimpus/features/workout/domain/usecases/workout_session_usecases.dart';
 
 class _MockSyncGateway extends Mock implements SyncRemoteGateway {}
+
+class _MockCatalogRemote extends Mock
+    implements IExerciseCatalogRemoteDataSource {}
 
 void main() {
   late AppDatabase db;
@@ -285,5 +290,148 @@ void main() {
       ),
       throwsArgumentError,
     );
+  });
+
+  group('resolução de slug ao enfileirar séries (offline-first)', () {
+    test('traduz slug via banco local no payload sem alterar exerciseId local nem chamar rede', () async {
+      final remoteCatalog = _MockCatalogRemote();
+      final resolver = ExerciseUuidResolver(
+        db,
+        remoteDataSource: remoteCatalog,
+      );
+      final repoWithResolver = WorkoutSessionRepositoryImpl(
+        localDataSource: WorkoutSessionLocalDataSource(db),
+        syncQueueService: syncQueue,
+        exerciseUuidResolver: resolver,
+      );
+
+      final remoteUuid = UuidV4.generate();
+      final now = DateTime.now().toUtc();
+      await db
+          .into(db.exerciseLibraryTable)
+          .insert(
+            ExerciseLibraryTableCompanion.insert(
+              id: '3_4_Sit-Up',
+              remoteId: Value(remoteUuid),
+              externalId: '3_4_Sit-Up',
+              name: 'Abdominal 3/4',
+              updatedAt: now,
+            ),
+          );
+
+      final slugTemplateId = UuidV4.generate();
+      final slugTemplate = WorkoutTemplateEntity(
+        id: slugTemplateId,
+        userId: userId,
+        name: 'Treino Abdômen',
+        updatedAt: now,
+        exercises: [
+          TemplateExerciseItem(
+            id: UuidV4.generate(),
+            templateId: slugTemplateId,
+            exerciseId: '3_4_Sit-Up',
+            exerciseName: 'Abdominal 3/4',
+            sortOrder: 0,
+            targetSets: 1,
+            targetReps: 15,
+          ),
+        ],
+      );
+
+      final sessionId = await repoWithResolver.startSession(
+        userId: userId,
+        template: slugTemplate,
+      );
+      final set = (await current(sessionId)).exercises.single.sets.single;
+
+      await repoWithResolver.updateSet(
+        set.copyWith(weightKg: 10, reps: 15, completed: true),
+      );
+
+      // Nunca toca no remoto durante o salvamento da série.
+      verifyNever(() => remoteCatalog.resolveExerciseUuid(any()));
+
+      // ID gravado localmente na tabela exercise_sets permanece o slug original.
+      final localRow = await (db.select(
+        db.exerciseSets,
+      )..where((s) => s.id.equals(set.id))).getSingle();
+      expect(localRow.exerciseId, '3_4_Sit-Up');
+
+      // Payload enfileirado para o Supabase já contém o UUID remoto.
+      final entries = await queue();
+      final setEntry = entries.lastWhere(
+        (e) => e.targetTable == 'exercise_sets',
+      );
+      final payload = jsonDecode(setEntry.payload) as Map<String, dynamic>;
+      expect(payload['exercise_id'], remoteUuid);
+    });
+
+    test('quando slug não tem UUID local ainda, grava offline sem rede e mantém na fila', () async {
+      final remoteCatalog = _MockCatalogRemote();
+      final resolver = ExerciseUuidResolver(
+        db,
+        remoteDataSource: remoteCatalog,
+      );
+      final repoWithResolver = WorkoutSessionRepositoryImpl(
+        localDataSource: WorkoutSessionLocalDataSource(db),
+        syncQueueService: syncQueue,
+        exerciseUuidResolver: resolver,
+      );
+
+      final now = DateTime.now().toUtc();
+      await db
+          .into(db.exerciseLibraryTable)
+          .insert(
+            ExerciseLibraryTableCompanion.insert(
+              id: 'Air_Bike',
+              externalId: 'Air_Bike',
+              name: 'Bicicleta no ar',
+              updatedAt: now,
+            ),
+          );
+
+      final slugTemplateId = UuidV4.generate();
+      final slugTemplate = WorkoutTemplateEntity(
+        id: slugTemplateId,
+        userId: userId,
+        name: 'Treino Core',
+        updatedAt: now,
+        exercises: [
+          TemplateExerciseItem(
+            id: UuidV4.generate(),
+            templateId: slugTemplateId,
+            exerciseId: 'Air_Bike',
+            exerciseName: 'Bicicleta no ar',
+            sortOrder: 0,
+            targetSets: 1,
+            targetReps: 20,
+          ),
+        ],
+      );
+
+      final sessionId = await repoWithResolver.startSession(
+        userId: userId,
+        template: slugTemplate,
+      );
+      final set = (await current(sessionId)).exercises.single.sets.single;
+
+      await repoWithResolver.updateSet(
+        set.copyWith(weightKg: 0, reps: 20, completed: true),
+      );
+
+      verifyNever(() => remoteCatalog.resolveExerciseUuid(any()));
+
+      final localRow = await (db.select(
+        db.exerciseSets,
+      )..where((s) => s.id.equals(set.id))).getSingle();
+      expect(localRow.exerciseId, 'Air_Bike');
+
+      final entries = await queue();
+      final setEntry = entries.lastWhere(
+        (e) => e.targetTable == 'exercise_sets',
+      );
+      final payload = jsonDecode(setEntry.payload) as Map<String, dynamic>;
+      expect(payload['exercise_id'], 'Air_Bike');
+    });
   });
 }

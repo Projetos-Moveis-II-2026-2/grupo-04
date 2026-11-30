@@ -20,6 +20,7 @@ final workoutSessionRepositoryProvider = Provider<IWorkoutSessionRepository>((
   return WorkoutSessionRepositoryImpl(
     localDataSource: ref.watch(workoutSessionLocalDataSourceProvider),
     syncQueueService: ref.watch(syncQueueServiceProvider),
+    exerciseUuidResolver: ref.watch(exerciseUuidResolverProvider),
   );
 });
 
