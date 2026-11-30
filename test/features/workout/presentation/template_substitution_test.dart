@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
-import 'package:olimpus/features/exercise/data/datasources/substitute_datasource.dart';
 import 'package:olimpus/features/exercise/domain/repositories/i_substitute_repository.dart';
 import 'package:olimpus/features/exercise/presentation/providers/substitution_provider.dart';
 import 'package:olimpus/features/workout/domain/entities/catalog_exercise.dart';

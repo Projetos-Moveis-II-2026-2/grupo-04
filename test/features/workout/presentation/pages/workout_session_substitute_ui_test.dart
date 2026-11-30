@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:olimpus/core/notifications/local_notification_service.dart';
 import 'package:olimpus/core/providers.dart';
-import 'package:olimpus/features/exercise/data/datasources/substitute_datasource.dart';
 import 'package:olimpus/features/exercise/domain/repositories/i_substitute_repository.dart';
 import 'package:olimpus/features/exercise/presentation/providers/substitution_provider.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_session_entity.dart';

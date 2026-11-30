@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart';
 import 'package:olimpus/core/database/app_database.dart';
 import 'package:olimpus/core/utils/uuid_v4.dart';
@@ -137,10 +139,12 @@ class WorkoutSessionLocalDataSource {
   }
 
   /// Observa a sessão com seus exercícios, séries e o histórico anterior.
+  /// Também observa o catálogo local (exercise_library) para atualizar nomes e
+  /// imagens instantaneamente na tela quando o catálogo for sincronizado.
   Stream<WorkoutSessionEntity?> watchSession(String sessionId) {
     final previousCache = <String, List<SessionSet>>{};
 
-    final query =
+    final sessionQuery =
         (_db.select(
             _db.workoutSessions,
           )..where((s) => s.id.equals(sessionId))).join([
@@ -156,14 +160,48 @@ class WorkoutSessionLocalDataSource {
             ),
           ]);
 
-    return query.watch().asyncMap((rows) async {
-      if (rows.isEmpty) return null;
+    late final StreamController<WorkoutSessionEntity?> controller;
+    StreamSubscription? sessionSub;
+    StreamSubscription? catalogSub;
+    List<TypedResult>? lastRows;
+
+    Future<void> emit() async {
+      if (controller.isClosed) return;
+      final rows = lastRows;
+      if (rows == null || rows.isEmpty) {
+        controller.add(null);
+        return;
+      }
       final session = rows.first.readTable(_db.workoutSessions);
       final sets = [
         for (final row in rows) ?row.readTableOrNull(_db.exerciseSets),
       ];
-      return _buildEntity(session, sets, previousCache);
-    });
+      final entity = await _buildEntity(session, sets, previousCache);
+      if (!controller.isClosed) {
+        controller.add(entity);
+      }
+    }
+
+    controller = StreamController<WorkoutSessionEntity?>.broadcast(
+      onListen: () {
+        sessionSub = sessionQuery.watch().listen((rows) {
+          lastRows = rows;
+          unawaited(emit());
+        }, onError: controller.addError);
+
+        catalogSub = _db.select(_db.exerciseLibraryTable).watch().listen((_) {
+          if (lastRows != null) {
+            unawaited(emit());
+          }
+        }, onError: controller.addError);
+      },
+      onCancel: () {
+        sessionSub?.cancel();
+        catalogSub?.cancel();
+      },
+    );
+
+    return controller.stream;
   }
 
   Future<ExerciseSet> updateSet(SessionSet set) async {
@@ -257,6 +295,19 @@ class WorkoutSessionLocalDataSource {
         .go();
   }
 
+  /// Remove operações de 'upsert' pendentes na SyncQueue para o registro especificado,
+  /// garantindo que nenhum upsert obsoleto com o exercício antigo seja enviado,
+  /// mas preservando operações de 'delete' caso a série tenha sido desmarcada offline.
+  Future<void> clearPendingUpserts(String table, String recordId) {
+    return (_db.delete(_db.syncQueue)..where(
+          (q) =>
+              q.targetTable.equals(table) &
+              q.recordId.equals(recordId) &
+              q.operation.equals('upsert'),
+        ))
+        .go();
+  }
+
   /// Substitui [oldExerciseId] por [newExerciseId] na sessão [sessionId]:
   /// - Séries concluídas permanecem inalteradas com [oldExerciseId].
   /// - Apenas séries pendentes são transferidas para [newExerciseId].
@@ -318,7 +369,7 @@ class WorkoutSessionLocalDataSource {
           ),
         );
 
-        await clearPendingSync('exercise_sets', oldSet.id);
+        await clearPendingUpserts('exercise_sets', oldSet.id);
       }
     });
   }
@@ -372,19 +423,13 @@ class WorkoutSessionLocalDataSource {
       setsByExercise.putIfAbsent(s.exerciseId, () => []).add(s);
       firstAppearanceIndex.putIfAbsent(s.exerciseId, () => i);
     }
+    // Critério único e estritamente estável/transitivo: preserva a ordem cronológica
+    // de aparição da primeira série de cada exercício na sessão (mantendo a posição física
+    // do exercício substituído, cujas séries pendentes herdam a cronologia original).
     final exerciseIds = setsByExercise.keys.toList()
-      ..sort((a, b) {
-        final orderA = orderByExercise[a];
-        final orderB = orderByExercise[b];
-        if (orderA != null && orderB != null) {
-          return orderA.compareTo(orderB);
-        }
-        // Se um ou ambos os exercícios não estiverem na ficha original (ex.: exercício substituído),
-        // preserva a posição física relativa da série na sessão baseando-se na ordem de criação/inserção.
-        final idxA = firstAppearanceIndex[a] ?? (1 << 20);
-        final idxB = firstAppearanceIndex[b] ?? (1 << 20);
-        return idxA.compareTo(idxB);
-      });
+      ..sort(
+        (a, b) => firstAppearanceIndex[a]!.compareTo(firstAppearanceIndex[b]!),
+      );
 
     final library = exerciseIds.isEmpty
         ? const <ExerciseLibrary>[]

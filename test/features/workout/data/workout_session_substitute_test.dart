@@ -10,6 +10,7 @@ import 'package:olimpus/features/workout/data/datasources/workout_session_local_
 import 'package:olimpus/features/workout/data/datasources/workout_template_local_datasource.dart';
 import 'package:olimpus/features/workout/data/repositories/workout_session_repository_impl.dart';
 import 'package:olimpus/features/workout/domain/entities/template_exercise_item.dart';
+import 'package:olimpus/features/workout/domain/entities/workout_session_entity.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_template_entity.dart';
 
 class _MockSyncGateway extends Mock implements SyncRemoteGateway {}
@@ -333,5 +334,150 @@ void main() {
     expect(afterSession.exercises[0].exerciseId, squatId);
     expect(afterSession.exercises[1].exerciseId, dumbbellBenchId);
     expect(afterSession.exercises[2].exerciseId, deadliftId);
+  });
+
+  test('substituição preserva operação delete pendente na SyncQueue e limpa upserts obsoletos (Item 3)', () async {
+    final sessionId = await repository.startSession(
+      userId: userId,
+      template: template,
+    );
+
+    final session = await repository.watchSession(sessionId).first;
+    final benchEx = session!.exercises.firstWhere(
+      (e) => e.exerciseId == benchId,
+    );
+    final set1 = benchEx.sets[0];
+    final set2 = benchEx.sets[1];
+
+    // 1. Marca série 1 como concluída e depois desmarca offline:
+    // Isso enfileira uma operação 'delete' na SyncQueue para remover do servidor
+    await repository.updateSet(set1.copyWith(completed: true, weightKg: 80));
+    await repository.updateSet(set1.copyWith(completed: false));
+
+    // 2. Simula um upsert residual para a série 2 na SyncQueue
+    await db
+        .into(db.syncQueue)
+        .insert(
+          SyncQueueCompanion.insert(
+            targetTable: 'exercise_sets',
+            recordId: set2.id,
+            operation: 'upsert',
+            payload: '{"id": "${set2.id}", "exercise_id": "$benchId"}',
+            createdAt: DateTime.now(),
+          ),
+        );
+
+    // Confirma o estado antes da substituição
+    final queueBefore = await db.select(db.syncQueue).get();
+    final deleteSet1Before = queueBefore.where(
+      (q) =>
+          q.targetTable == 'exercise_sets' &&
+          q.recordId == set1.id &&
+          q.operation == 'delete',
+    );
+    expect(deleteSet1Before, isNotEmpty);
+
+    final upsertSet2Before = queueBefore.where(
+      (q) =>
+          q.targetTable == 'exercise_sets' &&
+          q.recordId == set2.id &&
+          q.operation == 'upsert',
+    );
+    expect(upsertSet2Before, isNotEmpty);
+
+    // 3. Executa a substituição do exercício
+    await repository.substituteExercise(
+      sessionId: sessionId,
+      oldExerciseId: benchId,
+      newExerciseId: dumbbellBenchId,
+    );
+
+    // 4. Verifica a SyncQueue após substituição:
+    // O 'delete' DEVE ter sido preservado para não deixar linha órfã no servidor!
+    final queueAfter = await db.select(db.syncQueue).get();
+    final deleteSet1After = queueAfter.where(
+      (q) =>
+          q.targetTable == 'exercise_sets' &&
+          q.recordId == set1.id &&
+          q.operation == 'delete',
+    );
+    expect(deleteSet1After, isNotEmpty);
+
+    // O 'upsert' antigo obsoleto da série 2 DEVE ter sido removido!
+    final upsertSet2After = queueAfter.where(
+      (q) =>
+          q.targetTable == 'exercise_sets' &&
+          q.recordId == set2.id &&
+          q.operation == 'upsert',
+    );
+    expect(upsertSet2After, isEmpty);
+  });
+
+  test('watchSession reemite automaticamente com nomes e imagens quando exercise_library for populada (Item 7)', () async {
+    final uncataloguedId = UuidV4.generate();
+    final customTemplateId = UuidV4.generate();
+    final now = DateTime.now();
+
+    final customTemplate = WorkoutTemplateEntity(
+      id: customTemplateId,
+      userId: userId,
+      name: 'Treino Sem Catálogo Prévio',
+      updatedAt: now,
+      exercises: [
+        TemplateExerciseItem(
+          id: UuidV4.generate(),
+          templateId: customTemplateId,
+          exerciseId: uncataloguedId,
+          exerciseName: 'Nome Provisório',
+          sortOrder: 0,
+          targetSets: 2,
+          targetReps: 10,
+        ),
+      ],
+    );
+
+    final sessionId = await repository.startSession(
+      userId: userId,
+      template: customTemplate,
+    );
+
+    final emissions = <WorkoutSessionEntity>[];
+    final sub = repository.watchSession(sessionId).listen((entity) {
+      if (entity != null) emissions.add(entity);
+    });
+    addTearDown(sub.cancel);
+
+    // Aguarda primeira emissão (catálogo vazio para este exercício)
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(emissions, isNotEmpty);
+    expect(emissions.first.exercises.first.exerciseId, uncataloguedId);
+    // Sem entrada no exercise_library, nome exibido é fallback/id e imagem é null
+    expect(emissions.first.exercises.first.imageUrl, isNull);
+
+    // Agora simula o catálogo sendo sincronizado via ensureCatalogSynced
+    await db
+        .into(db.exerciseLibraryTable)
+        .insert(
+          ExerciseLibraryTableCompanion.insert(
+            id: uncataloguedId,
+            remoteId: Value(uncataloguedId),
+            externalId: 'slug-$uncataloguedId',
+            name: 'Desenvolvimento Ombro Traduzido',
+            imageUrls: const Value('https://exemplo.com/ombro.png'),
+            updatedAt: DateTime.now(),
+          ),
+        );
+
+    // Aguarda a reemissão reativa provocada pelo watch em exercise_library
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+
+    expect(emissions.length, greaterThanOrEqualTo(2));
+    final latest = emissions.last;
+    final updatedEx = latest.exercises.firstWhere(
+      (e) => e.exerciseId == uncataloguedId,
+    );
+    // O nome e a imagem foram atualizados na tela aberta sem reload manual!
+    expect(updatedEx.exerciseName, 'Desenvolvimento Ombro Traduzido');
+    expect(updatedEx.imageUrl, 'https://exemplo.com/ombro.png');
   });
 }
