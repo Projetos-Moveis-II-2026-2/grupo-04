@@ -562,6 +562,67 @@ void main() {
       },
     );
 
+    testWidgets('trocar de ficha mantém a posição da rolagem', (tester) async {
+      tester.view.physicalSize = const Size(800, 900);
+      final templateB = StreamController<List<ExerciseProgressItem>>();
+      addTearDown(templateB.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...calendarAndStreakOverrides,
+            templatesWithCompletedSessionsProvider.overrideWith(
+              (ref) => Stream.value(mockTemplates),
+            ),
+            exercisesProgressForSelectedWorkoutProvider.overrideWith(
+              (ref) => ref.watch(selectedWorkoutFilterProvider) == 'template-b'
+                  ? templateB.stream
+                  : Stream.value(mockExercisesTemplateA),
+            ),
+            selectedTemplateVolumeProgressionProvider.overrideWith((ref) {
+              ref.watch(selectedWorkoutFilterProvider);
+              return Stream.value(mockVolumePoints);
+            }),
+          ],
+          child: const MaterialApp(home: ProgressPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final chipB = find.text('Treino B - Pernas');
+      await tester.ensureVisible(chipB);
+      await tester.pumpAndSettle();
+
+      ScrollPosition position() => tester
+          .state<ScrollableState>(
+            find
+                .ancestor(
+                  of: find.byType(WorkoutSelectorBar),
+                  matching: find.byWidgetPredicate(
+                    (w) =>
+                        w is Scrollable &&
+                        w.axisDirection == AxisDirection.down,
+                  ),
+                )
+                .first,
+          )
+          .position;
+      final offset = position().pixels;
+      expect(offset, greaterThan(0));
+
+      await tester.tap(chipB);
+      await tester.pump();
+
+      // Enquanto os dados da ficha nova não chegam, a página não é recriada.
+      expect(find.byType(ProgressPageSkeleton), findsNothing);
+      expect(position().pixels, offset);
+
+      templateB.add(mockExercisesTemplateA);
+      await tester.pumpAndSettle();
+
+      expect(position().pixels, offset);
+    });
+
     testWidgets('renderiza sem overflow em tema escuro', (tester) async {
       await tester.pumpWidget(
         ProviderScope(

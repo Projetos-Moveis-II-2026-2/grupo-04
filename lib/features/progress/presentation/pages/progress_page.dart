@@ -122,6 +122,9 @@ class ProgressPage extends ConsumerWidget {
         ),
         data: (templates) {
           return rawExercisesAsync.when(
+            // Trocar de ficha recarrega a consulta: sem isto a página vira
+            // skeleton, é recriada e a rolagem volta ao topo.
+            skipLoadingOnReload: true,
             loading: () => const ProgressPageSkeleton(),
             error: (error, stackTrace) => AppErrorWidget(
               error: error,
@@ -342,6 +345,7 @@ class _ProgressDataView extends ConsumerWidget {
           // Gráfico de Volume (só exibido quando uma ficha específica estiver selecionada)
           if (isSpecificWorkoutSelected) ...[
             volumeProgressionAsync.when(
+              skipLoadingOnReload: true,
               loading: () => const WorkoutVolumeChartSkeleton(),
               error: (error, stackTrace) => AppErrorWidget(
                 error: error,
@@ -407,6 +411,7 @@ class _ProgressDataView extends ConsumerWidget {
 
           // Lista de exercícios com última carga e variação
           filteredExercisesAsync.when(
+            skipLoadingOnReload: true,
             loading: () => Column(
               children: const [
                 ExerciseProgressTileSkeleton(),
