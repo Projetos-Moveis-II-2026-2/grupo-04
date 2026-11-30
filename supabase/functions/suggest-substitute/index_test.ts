@@ -154,7 +154,7 @@ export function testRankCandidatesEquipmentInterleaving() {
   // Cria 46 halteres com nomes no início do alfabeto ("Aparelho Halter 01" .. "Aparelho Halter 46")
   const pool: ExerciseRecord[] = [];
   for (let i = 1; i <= 46; i++) {
-    const num = i.toString().padLeft ? i.toString().padStart(2, "0") : (i < 10 ? `0${i}` : `${i}`);
+    const num = i.toString().padStart(2, "0");
     pool.push({
       id: `db-${num}`,
       external_id: `db_${num}`,
