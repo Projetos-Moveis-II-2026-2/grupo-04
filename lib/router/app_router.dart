@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../features/auth/presentation/providers/auth_providers.dart';
 import '../features/auth/presentation/pages/confirmation_pending_page.dart';
+import '../features/auth/presentation/pages/credits_page.dart';
 import '../features/auth/presentation/pages/delete_account_page.dart';
 import '../features/auth/presentation/pages/forgot_password_page.dart';
 import '../features/auth/presentation/pages/home_page.dart';
@@ -248,6 +249,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/settings',
         builder: (context, state) => const SettingsPage(),
+      ),
+      GoRoute(
+        path: '/credits',
+        builder: (context, state) => const CreditsPage(),
       ),
       GoRoute(
         path: '/delete-account',
