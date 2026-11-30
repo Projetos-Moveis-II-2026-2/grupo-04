@@ -13,19 +13,14 @@ const RATE_LIMIT_DAYS = 7;
 const ASSISTANT_KEY = "assistant";
 
 /**
- * Limite de candidatos enviados ao modelo Gemini (20).
+ * Limite de candidatos enviados ao modelo Gemini (40).
  *
  * Justificativa:
- * 1. Janela de contexto e latência: 20 candidatos em formato JSON geram ~400-500 tokens,
- *    garantindo tempo de resposta reduzido (<1s) no gemini-3.5-flash-lite e consumo controlado de cota.
- * 2. Atenção e precisão: Listas excessivamente longas (50+) diluem a atenção do LLM,
- *    aumentando a probabilidade de alucinações de índice ou escolhas subótimas fora do topo da relevância.
- * 3. Diversidade com relevância: Como a lista já é pré-ordenada deterministicamente
- *    pelos critérios biomecânicos mais estritos (músculos em comum, mecânica e força),
- *    20 opções cobrem equipamentos variados (halteres, máquinas, cabos, peso do corpo)
- *    para o treinador virtual selecionar as 3 melhores alternativas com justificativas ricas.
+ * 40 candidatos oferecem uma margem ampla para o modelo selecionar até 3 substitutos
+ * pertinentes, permitindo variedade de equipamentos mesmo quando há grande volume
+ * de exercícios catalogados para um mesmo grupamento muscular.
  */
-export const MAX_CANDIDATES = 20;
+export const MAX_CANDIDATES = 40;
 
 export interface ExerciseRecord {
   id: string;
@@ -97,10 +92,13 @@ export function countSharedMuscles(
 
 /**
  * Filtra e ordena deterministicamente os candidatos por relevância:
- * 1. Mais músculos primários em comum (desc)
- * 2. Mesma mechanic (desc)
- * 3. Mesma force (desc)
- * 4. Desempate determinístico: nome alfabético (pt-BR) e ID
+ * 1. Prioridade estrita entre níveis de relevância:
+ *    - Mais músculos primários em comum (desc)
+ *    - Mesma mechanic (desc)
+ *    - Mesma force (desc)
+ * 2. Dentro de cada nível de relevância:
+ *    - Intercalação determinística (rodízio) entre equipamentos para garantir diversidade
+ *    - Desempate determinístico por nome alfabético (pt-BR) e ID
  */
 export function rankCandidates(
   target: ExerciseRecord,
@@ -117,41 +115,102 @@ export function rankCandidates(
   const normTargetMechanic = target.mechanic?.trim().toLowerCase() ?? null;
   const normTargetForce = target.force?.trim().toLowerCase() ?? null;
 
-  filtered.sort((a, b) => {
-    // 1. Músculos primários em comum (descendente)
-    const sharedA = countSharedMuscles(a.primary_muscles, target.primary_muscles);
-    const sharedB = countSharedMuscles(b.primary_muscles, target.primary_muscles);
-    if (sharedB !== sharedA) {
-      return sharedB - sharedA;
-    }
+  // Mapeia cada candidato com sua pontuação de relevância
+  const scored = filtered.map((c) => {
+    const sharedMuscles = countSharedMuscles(c.primary_muscles, target.primary_muscles);
+    const normCMechanic = c.mechanic?.trim().toLowerCase() ?? null;
+    const normCForce = c.force?.trim().toLowerCase() ?? null;
+    const sameMechanic = normTargetMechanic && normCMechanic === normTargetMechanic ? 1 : 0;
+    const sameForce = normTargetForce && normCForce === normTargetForce ? 1 : 0;
 
-    // 2. Mesma mechanic (descendente)
-    const normAMechanic = a.mechanic?.trim().toLowerCase() ?? null;
-    const normBMechanic = b.mechanic?.trim().toLowerCase() ?? null;
-    const sameMechanicA = normTargetMechanic && normAMechanic === normTargetMechanic ? 1 : 0;
-    const sameMechanicB = normTargetMechanic && normBMechanic === normTargetMechanic ? 1 : 0;
-    if (sameMechanicB !== sameMechanicA) {
-      return sameMechanicB - sameMechanicA;
-    }
-
-    // 3. Mesma force (descendente)
-    const normAForce = a.force?.trim().toLowerCase() ?? null;
-    const normBForce = b.force?.trim().toLowerCase() ?? null;
-    const sameForceA = normTargetForce && normAForce === normTargetForce ? 1 : 0;
-    const sameForceB = normTargetForce && normBForce === normTargetForce ? 1 : 0;
-    if (sameForceB !== sameForceA) {
-      return sameForceB - sameForceA;
-    }
-
-    // 4. Critério de desempate determinístico
-    const nameCmp = a.name.localeCompare(b.name, "pt-BR");
-    if (nameCmp !== 0) {
-      return nameCmp;
-    }
-    return a.id.localeCompare(b.id);
+    return {
+      candidate: c,
+      sharedMuscles,
+      sameMechanic,
+      sameForce,
+    };
   });
 
-  return filtered.slice(0, limit);
+  // Ordena os itens por nível de relevância decrescente
+  scored.sort((a, b) => {
+    if (b.sharedMuscles !== a.sharedMuscles) {
+      return b.sharedMuscles - a.sharedMuscles;
+    }
+    if (b.sameMechanic !== a.sameMechanic) {
+      return b.sameMechanic - a.sameMechanic;
+    }
+    return b.sameForce - a.sameForce;
+  });
+
+  // Agrupa em blocos contíguos de mesmo nível de relevância
+  const blocks: (typeof scored)[] = [];
+  let currentBlock: typeof scored = [];
+
+  for (const item of scored) {
+    if (currentBlock.length === 0) {
+      currentBlock.push(item);
+    } else {
+      const prev = currentBlock[0];
+      const sameLevel =
+        item.sharedMuscles === prev.sharedMuscles &&
+        item.sameMechanic === prev.sameMechanic &&
+        item.sameForce === prev.sameForce;
+
+      if (sameLevel) {
+        currentBlock.push(item);
+      } else {
+        blocks.push(currentBlock);
+        currentBlock = [item];
+      }
+    }
+  }
+  if (currentBlock.length > 0) {
+    blocks.push(currentBlock);
+  }
+
+  // Dentro de cada bloco, intercala os equipamentos por rodízio determinístico
+  const result: ExerciseRecord[] = [];
+
+  for (const block of blocks) {
+    const byEquipment = new Map<string, ExerciseRecord[]>();
+    for (const item of block) {
+      const eqKey = item.candidate.equipment ? item.candidate.equipment.trim().toLowerCase() : "";
+      const list = byEquipment.get(eqKey) ?? [];
+      list.push(item.candidate);
+      byEquipment.set(eqKey, list);
+    }
+
+    // Ordena deterministicamente os candidatos dentro de cada equipamento por nome e id
+    for (const list of byEquipment.values()) {
+      list.sort((a, b) => {
+        const nameCmp = a.name.localeCompare(b.name, "pt-BR");
+        if (nameCmp !== 0) return nameCmp;
+        return a.id.localeCompare(b.id);
+      });
+    }
+
+    // Ordena as chaves de equipamento deterministicamente
+    const equipmentKeys = Array.from(byEquipment.keys()).sort((a, b) => {
+      return a.localeCompare(b, "pt-BR");
+    });
+
+    // Rodízio (round-robin) entre equipamentos
+    let hasRemaining = true;
+    while (hasRemaining) {
+      hasRemaining = false;
+      for (const eq of equipmentKeys) {
+        const list = byEquipment.get(eq);
+        if (list && list.length > 0) {
+          result.push(list.shift()!);
+          if (list.length > 0) {
+            hasRemaining = true;
+          }
+        }
+      }
+    }
+  }
+
+  return result.slice(0, limit);
 }
 
 export function buildPrompt(

@@ -7,12 +7,15 @@ import {
   countSharedMuscles,
   rankCandidates,
   parseAndValidateLlmResponse,
-  formatImageUrl,
   buildPrompt,
+  MAX_CANDIDATES,
   type ExerciseRecord,
 } from "./index.ts";
 
-// Helper simples de asserção para ambientes Deno ou runtime Node
+declare const Deno: {
+  test: (name: string, fn: () => void | Promise<void>) => void;
+};
+
 function assert(condition: boolean, msg = "Assertion failed") {
   if (!condition) throw new Error(msg);
 }
@@ -128,14 +131,112 @@ export function testRankCandidates() {
 
   const ranked = rankCandidates(target, pool, 10);
 
-  // Deve conter 3 candidatos válidos
+  // Deve conter 3 candidatos válidos mantendo a prioridade entre níveis
   assertEquals(ranked.length, 3);
   assertEquals(ranked[0].id, "cand-2-muscles-compound");
   assertEquals(ranked[1].id, "cand-1-muscle-compound-push");
   assertEquals(ranked[2].id, "cand-1-muscle-isolation");
 }
 
-// 4. Testes de validação da resposta do Gemini (parseAndValidateLlmResponse)
+// 4. Teste de rodízio de equipamentos com candidatos concentrados no início do alfabeto e excedendo o limite
+export function testRankCandidatesEquipmentInterleaving() {
+  const target: ExerciseRecord = {
+    id: "target-bench",
+    external_id: "bench_press",
+    name: "Supino Reto com Barra",
+    equipment: "barbell",
+    primary_muscles: ["chest"],
+    mechanic: "compound",
+    force: "push",
+    image_urls: null,
+  };
+
+  // Cria 46 halteres com nomes no início do alfabeto ("Aparelho Halter 01" .. "Aparelho Halter 46")
+  const pool: ExerciseRecord[] = [];
+  for (let i = 1; i <= 46; i++) {
+    const num = i.toString().padLeft ? i.toString().padStart(2, "0") : (i < 10 ? `0${i}` : `${i}`);
+    pool.push({
+      id: `db-${num}`,
+      external_id: `db_${num}`,
+      name: `Aparelho Halter ${num}`,
+      equipment: "dumbbell",
+      primary_muscles: ["chest"],
+      mechanic: "compound",
+      force: "push",
+      image_urls: null,
+    });
+  }
+
+  // Adiciona 2 cabos e 2 máquinas com nomes no fim do alfabeto ("Z_...")
+  pool.push(
+    {
+      id: "z-cable-1",
+      external_id: "cable_1",
+      name: "Z_Crucifixo no Cabo 1",
+      equipment: "cable",
+      primary_muscles: ["chest"],
+      mechanic: "compound",
+      force: "push",
+      image_urls: null,
+    },
+    {
+      id: "z-cable-2",
+      external_id: "cable_2",
+      name: "Z_Crucifixo no Cabo 2",
+      equipment: "cable",
+      primary_muscles: ["chest"],
+      mechanic: "compound",
+      force: "push",
+      image_urls: null,
+    },
+    {
+      id: "z-machine-1",
+      external_id: "machine_1",
+      name: "Z_Supino na Máquina 1",
+      equipment: "machine",
+      primary_muscles: ["chest"],
+      mechanic: "compound",
+      force: "push",
+      image_urls: null,
+    },
+    {
+      id: "z-machine-2",
+      external_id: "machine_2",
+      name: "Z_Supino na Máquina 2",
+      equipment: "machine",
+      primary_muscles: ["chest"],
+      mechanic: "compound",
+      force: "push",
+      image_urls: null,
+    },
+  );
+
+  // Total de 50 candidatos, todos no mesmo nível de relevância biomecânica
+  assertEquals(pool.length, 50);
+
+  const ranked = rankCandidates(target, pool, MAX_CANDIDATES);
+
+  // O limite MAX_CANDIDATES (40) é respeitado
+  assertEquals(ranked.length, 40);
+
+  // Sem rodízio, os 46 halteres 'A...' ocupariam todas as 40 vagas.
+  // Com rodízio entre equipamentos, os exercícios de cabo e máquina com nome 'Z...'
+  // são intercalados e obrigatoriamente incluídos na lista final.
+  assert(ranked.some((c) => c.id === "z-cable-1"), "deve incluir z-cable-1");
+  assert(ranked.some((c) => c.id === "z-cable-2"), "deve incluir z-cable-2");
+  assert(ranked.some((c) => c.id === "z-machine-1"), "deve incluir z-machine-1");
+  assert(ranked.some((c) => c.id === "z-machine-2"), "deve incluir z-machine-2");
+
+  // Primeira rodada de rodízio: "cable", "dumbbell", "machine" (ordem alfabética das chaves de equipamento)
+  assertEquals(ranked[0].equipment, "cable");
+  assertEquals(ranked[0].id, "z-cable-1");
+  assertEquals(ranked[1].equipment, "dumbbell");
+  assertEquals(ranked[1].id, "db-01");
+  assertEquals(ranked[2].equipment, "machine");
+  assertEquals(ranked[2].id, "z-machine-1");
+}
+
+// 5. Testes de validação da resposta do Gemini (parseAndValidateLlmResponse)
 export function testParseAndValidateLlmResponse() {
   const candidates: ExerciseRecord[] = [
     {
@@ -162,7 +263,6 @@ export function testParseAndValidateLlmResponse() {
 
   const supabaseUrl = "https://mock.supabase.co";
 
-  // Resposta válida com markdown codeblock
   const jsonWithFence = `\`\`\`json
   {
     "substitutes": [
@@ -179,22 +279,23 @@ export function testParseAndValidateLlmResponse() {
   assertEquals(result.length, 2);
   assertEquals(result[0].matched_id, "db-1");
   assertEquals(result[0].matched_name, "Supino com Halteres");
-  assertEquals(result[0].name, "Supino Reto com Halteres" !== result[0].name ? result[0].name : "");
   assertEquals(result[0].name, "Supino com Halteres");
   assertEquals(result[0].equipment, "dumbbell");
   assertEquals(result[0].reason, "Ótima ativação peitoral com estabilização.");
-  assertEquals(result[0].image_url, "https://mock.supabase.co/storage/v1/object/public/exercise-media/v1/db_press.jpg");
+  assertEquals(
+    result[0].image_url,
+    "https://mock.supabase.co/storage/v1/object/public/exercise-media/v1/db_press.jpg",
+  );
 
   assertEquals(result[1].matched_id, "cable-1");
   assertEquals(result[1].matched_name, "Crucifixo no Cabo");
   assertEquals(result[1].image_url, "https://cdn.example.com/cable.jpg");
 
-  // Resposta com JSON corrompido
   const brokenResult = parseAndValidateLlmResponse("{ broken json", candidates, supabaseUrl);
   assertEquals(brokenResult, []);
 }
 
-// 5. Teste de buildPrompt
+// 6. Teste de buildPrompt
 export function testBuildPrompt() {
   const prompt = buildPrompt("Supino Reto", "barbell", [
     { index: 1, name: "Supino com Halteres", equipment: "dumbbell" },
@@ -204,25 +305,13 @@ export function testBuildPrompt() {
   assert(prompt.includes("pt-BR"), "pede motivo em pt-BR");
 }
 
-// Se rodado no Deno
-// @ts-ignore
-if (typeof Deno !== "undefined" && Deno.test) {
-  // @ts-ignore
-  Deno.test("isDistinctFrom", testIsDistinctFrom);
-  // @ts-ignore
-  Deno.test("primaryMuscles", testPrimaryMuscles);
-  // @ts-ignore
-  Deno.test("rankCandidates", testRankCandidates);
-  // @ts-ignore
-  Deno.test("parseAndValidateLlmResponse", testParseAndValidateLlmResponse);
-  // @ts-ignore
-  Deno.test("buildPrompt", testBuildPrompt);
-}
-
-// Execução direta (Node ou Deno)
-testIsDistinctFrom();
-testPrimaryMuscles();
-testRankCandidates();
-testParseAndValidateLlmResponse();
-testBuildPrompt();
-console.log("Todos os testes unitários de suggest-substitute passaram com sucesso!");
+// Registro formal no executor do Deno
+Deno.test("isDistinctFrom respeita semântica SQL de IS DISTINCT FROM", testIsDistinctFrom);
+Deno.test("primaryMuscles detecta overlap e contagem", testPrimaryMuscles);
+Deno.test("rankCandidates prioriza níveis de relevância", testRankCandidates);
+Deno.test(
+  "rankCandidates intercala equipamentos em rodízio quando concentrados no início do alfabeto",
+  testRankCandidatesEquipmentInterleaving,
+);
+Deno.test("parseAndValidateLlmResponse valida índices e dados do catálogo", testParseAndValidateLlmResponse);
+Deno.test("buildPrompt inclui candidatos formatados e orientações pt-BR", testBuildPrompt);
