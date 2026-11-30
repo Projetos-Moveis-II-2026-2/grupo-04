@@ -13,6 +13,7 @@ import 'package:olimpus/features/workout/data/datasources/exercise_catalog_remot
 import 'package:olimpus/features/workout/data/datasources/workout_session_local_datasource.dart';
 import 'package:olimpus/features/workout/data/datasources/workout_template_local_datasource.dart';
 import 'package:olimpus/features/workout/data/repositories/workout_session_repository_impl.dart';
+import 'package:olimpus/features/workout/domain/entities/empty_workout_exception.dart';
 import 'package:olimpus/features/workout/domain/entities/template_exercise_item.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_session_entity.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_template_entity.dart';
@@ -219,7 +220,6 @@ void main() {
     final set = (await current(id)).exercises[1].sets.first;
 
     await repository.updateSet(set.copyWith(weightKg: 40, completed: true));
-    await repository.updateSet(set.copyWith(weightKg: 42.5, completed: true));
     await repository.updateSet(set.copyWith(weightKg: 45, completed: true));
 
     var entries = await queue();
@@ -244,6 +244,12 @@ void main() {
       db.exerciseSets,
     )..where((s) => s.id.equals(set.id))).getSingle();
     expect(local.synced, isFalse);
+
+    // Conclui outra série para permitir conclusão normal do treino
+    final otherSet = (await current(id)).exercises[0].sets.first;
+    await repository.updateSet(
+      otherSet.copyWith(weightKg: 80, completed: true),
+    );
 
     await repository.completeSession(id);
     entries = await queue();
@@ -433,5 +439,129 @@ void main() {
       final payload = jsonDecode(setEntry.payload) as Map<String, dynamic>;
       expect(payload['exercise_id'], 'Air_Bike');
     });
+  });
+
+  group('bloqueio e descarte de treino sem séries', () {
+    test('bloqueio com zero séries: completeSession lança EmptyWorkoutException e não conclui', () async {
+      final id = await repository.startSession(
+        userId: userId,
+        template: template,
+      );
+
+      // Nenhuma série concluída
+      expect(
+        () => repository.completeSession(id),
+        throwsA(isA<EmptyWorkoutException>()),
+      );
+
+      final row = await (db.select(
+        db.workoutSessions,
+      )..where((s) => s.id.equals(id))).getSingle();
+      expect(row.completedAt, isNull);
+    });
+
+    test('descarte local e SyncQueue quando a sessão ainda não foi sincronizada (offline)', () async {
+      final id = await repository.startSession(
+        userId: userId,
+        template: template,
+      );
+      final session = await current(id);
+      final firstSet = session.exercises.first.sets.first;
+
+      // Marca uma série e desmarca, deixando histórico na fila
+      await repository.updateSet(firstSet.copyWith(completed: true));
+      await repository.updateSet(firstSet.copyWith(completed: false));
+
+      var entries = await queue();
+      expect(entries, isNotEmpty);
+      expect(entries.any((e) => e.recordId == id), isTrue);
+
+      // Descarte explícito da sessão
+      await repository.discardSession(id);
+
+      // 1. Removida localmente do banco Drift
+      final localSessions = await (db.select(
+        db.workoutSessions,
+      )..where((s) => s.id.equals(id))).get();
+      expect(localSessions, isEmpty);
+
+      final localSets = await (db.select(
+        db.exerciseSets,
+      )..where((s) => s.sessionId.equals(id))).get();
+      expect(localSets, isEmpty);
+
+      // 2. SyncQueue limpa: pendências removidas, sem nada a enviar para o servidor
+      entries = await queue();
+      expect(entries.where((e) => e.recordId == id), isEmpty);
+      for (final s in session.exercises.expand((e) => e.sets)) {
+        expect(entries.where((e) => e.recordId == s.id), isEmpty);
+      }
+    });
+
+    test('descarte quando a sessão JÁ estava sincronizada no backend: enfileira deletes na ordem de FK', () async {
+      final id = await repository.startSession(
+        userId: userId,
+        template: template,
+      );
+      final session = await current(id);
+      final firstSet = session.exercises.first.sets.first;
+
+      // Simula que a sessão e uma série já foram enviadas com sucesso ao Supabase (synced = true)
+      await (db.update(db.workoutSessions)..where((s) => s.id.equals(id)))
+          .write(const WorkoutSessionsCompanion(synced: Value(true)));
+      await (db.update(
+        db.exerciseSets,
+      )..where((s) => s.id.equals(firstSet.id))).write(
+        const ExerciseSetsCompanion(
+          completed: Value(true),
+          synced: Value(true),
+        ),
+      );
+
+      // Limpa a fila antes do descarte para validar as novas entradas geradas
+      await (db.delete(db.syncQueue)).go();
+
+      // Descarte
+      await repository.discardSession(id);
+
+      // Localmente tudo foi removido
+      final localSessions = await (db.select(
+        db.workoutSessions,
+      )..where((s) => s.id.equals(id))).get();
+      expect(localSessions, isEmpty);
+
+      // Na SyncQueue: foram enfileirados os deletes
+      // Ordem por chave estrangeira: exercise_sets antes de workout_sessions
+      final entries = await queue();
+      expect(entries.map((e) => (e.targetTable, e.operation)), [
+        ('exercise_sets', 'delete'),
+        ('workout_sessions', 'delete'),
+      ]);
+      expect(entries.first.recordId, firstSet.id);
+      expect(entries.last.recordId, id);
+    });
+
+    test(
+      'conclusão normal: com ao menos uma série concluída, conclui com sucesso',
+      () async {
+        final id = await repository.startSession(
+          userId: userId,
+          template: template,
+        );
+        final set = (await current(id)).exercises.first.sets.first;
+
+        await repository.updateSet(
+          set.copyWith(weightKg: 70, reps: 10, completed: true),
+        );
+
+        await repository.completeSession(id);
+
+        final row = await (db.select(
+          db.workoutSessions,
+        )..where((s) => s.id.equals(id))).getSingle();
+        expect(row.completedAt, isNotNull);
+        expect(row.totalVolumeKg, 700);
+      },
+    );
   });
 }

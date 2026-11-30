@@ -832,4 +832,51 @@ void main() {
       expect(page2Attempts, 2);
     },
   );
+
+  testWidgets(
+    'ao tocar em Concluir treino sem séries concluídas, exibe diálogo de bloqueio e descarte',
+    (tester) async {
+      final db = createInMemoryDb();
+      final spyRepo = _SpyExerciseRepository();
+      await pumpApp(
+        tester,
+        child: const FreeWorkoutPage(),
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          currentUserProvider.overrideWithValue(user),
+          exerciseRepositoryProvider.overrideWithValue(spyRepo),
+          actionFeedbackProvider.overrideWith(_FakeActionFeedback.new),
+        ],
+      );
+      await tester.pumpAndSettleBounded();
+
+      await tester.ensureVisible(find.text('Concluir treino'));
+      await tester.tap(find.text('Concluir treino'));
+      await tester.pumpAndSettleBounded();
+
+      expect(find.text('Treino sem séries'), findsOneWidget);
+      expect(
+        find.text(
+          'É necessário concluir ao menos uma série para salvar o treino.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Continuar treino'), findsOneWidget);
+      expect(find.text('Descartar treino'), findsOneWidget);
+
+      // Continuar treino fecha o diálogo
+      await tester.tap(find.text('Continuar treino'));
+      await tester.pumpAndSettleBounded();
+      expect(find.text('Treino sem séries'), findsNothing);
+
+      // Descartar treino
+      await tester.tap(find.text('Concluir treino'));
+      await tester.pumpAndSettleBounded();
+      await tester.tap(find.text('Descartar treino'));
+      await tester.pump();
+      expect(find.text('Treino descartado'), findsOneWidget);
+      await tester.pumpAndSettleBounded();
+    },
+  );
 }

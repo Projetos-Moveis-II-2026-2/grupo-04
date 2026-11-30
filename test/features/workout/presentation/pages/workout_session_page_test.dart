@@ -25,6 +25,7 @@ class _FakeSessionRepository implements IWorkoutSessionRepository {
   final _controller = StreamController<WorkoutSessionEntity?>.broadcast();
   final updates = <SessionSet>[];
   var completed = false;
+  var discarded = false;
 
   void _emit() => _controller.add(session);
 
@@ -63,6 +64,9 @@ class _FakeSessionRepository implements IWorkoutSessionRepository {
 
   @override
   Future<void> completeSession(String sessionId) async => completed = true;
+
+  @override
+  Future<void> discardSession(String sessionId) async => discarded = true;
 
   @override
   Future<void> substituteExercise({
@@ -316,40 +320,116 @@ void main() {
     expect(repo.updates.last.weightKg, 72.5);
   });
 
-  testWidgets('concluir treino pede confirmação e conclui a sessão', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: overrides(),
-        child: MaterialApp(
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const WorkoutSessionPage(sessionId: 's1'),
+  testWidgets(
+    'concluir treino com série concluída pede confirmação e conclui a sessão',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: overrides(),
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const WorkoutSessionPage(sessionId: 's1'),
+                  ),
                 ),
+                child: const Text('abrir'),
               ),
-              child: const Text('abrir'),
             ),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('abrir'));
-    await tester.pumpAndSettle();
+      );
+      await tester.tap(find.text('abrir'));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('finish-session')));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('2 série(s) não concluída(s)'), findsOneWidget);
+      // Conclui uma série para permitir a conclusão do treino
+      await tester.tap(find.byKey(const ValueKey('done-a')));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Concluir'));
-    await tester.pumpAndSettle();
-    expect(repo.completed, isTrue);
-    // Volta para a tela anterior após concluir.
-    expect(find.byType(WorkoutSessionPage), findsNothing);
-    expect(find.text('abrir'), findsOneWidget);
-  });
+      await tester.tap(find.byKey(const ValueKey('finish-session')));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('1 série(s) não concluída(s)'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Concluir'));
+      await tester.pumpAndSettle();
+      expect(repo.completed, isTrue);
+      // Volta para a tela anterior após concluir.
+      expect(find.byType(WorkoutSessionPage), findsNothing);
+      expect(find.text('abrir'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ao tentar concluir sem séries, exibe diálogo de bloqueio e permite continuar treino',
+    (tester) async {
+      await pump(tester);
+
+      await tester.tap(find.byKey(const ValueKey('finish-session')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Treino sem séries'), findsOneWidget);
+      expect(
+        find.text(
+          'É necessário concluir ao menos uma série para salvar o treino.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Continuar treino'), findsOneWidget);
+      expect(find.text('Descartar treino'), findsOneWidget);
+
+      await tester.tap(find.text('Continuar treino'));
+      await tester.pumpAndSettle();
+
+      expect(repo.completed, isFalse);
+      expect(repo.discarded, isFalse);
+      expect(find.text('Treino sem séries'), findsNothing);
+      expect(find.byType(WorkoutSessionPage), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ao tentar concluir sem séries e escolher descartar, descarta sessão e sai da tela',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: overrides(),
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const WorkoutSessionPage(sessionId: 's1'),
+                  ),
+                ),
+                child: const Text('abrir'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('abrir'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('finish-session')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Treino sem séries'), findsOneWidget);
+
+      await tester.tap(find.text('Descartar treino'));
+      await tester.pump();
+      expect(find.text('Treino descartado'), findsOneWidget);
+      await tester.pumpAndSettle();
+
+      expect(repo.discarded, isTrue);
+      expect(repo.completed, isFalse);
+      expect(find.byType(WorkoutSessionPage), findsNothing);
+      expect(find.text('abrir'), findsOneWidget);
+    },
+  );
 
   group('cronômetro de descanso (#41)', () {
     String label(WidgetTester tester) => tester
