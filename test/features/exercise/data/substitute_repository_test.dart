@@ -1,0 +1,244 @@
+import 'dart:io';
+
+import 'package:drift/drift.dart' show DatabaseConnection;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:olimpus/core/ai/ai_response_cache.dart';
+import 'package:olimpus/core/database/app_database.dart';
+import 'package:olimpus/core/database/exercise_uuid_resolver.dart';
+import 'package:olimpus/core/utils/uuid_v4.dart';
+import 'package:olimpus/features/exercise/data/datasources/exercise_local_datasource.dart';
+import 'package:olimpus/features/exercise/data/datasources/substitute_datasource.dart';
+import 'package:olimpus/features/exercise/data/repositories/substitute_repository_impl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _MockSubstituteDatasource extends Mock implements SubstituteDatasource {}
+
+class _MockUuidResolver extends Mock implements IExerciseUuidResolver {}
+
+void main() {
+  late AppDatabase db;
+  late ExerciseLocalDataSource localDataSource;
+  late _MockSubstituteDatasource datasource;
+  late _MockUuidResolver uuidResolver;
+  late SharedPreferencesAiResponseCache cache;
+  late DateTime clock;
+  late SubstituteRepositoryImpl repository;
+
+  const userId = 'user-test-123';
+  final canonicalUuid = UuidV4.generate();
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    cache = SharedPreferencesAiResponseCache(prefs);
+
+    db = AppDatabase(
+      DatabaseConnection(
+        NativeDatabase.memory(),
+        closeStreamsSynchronously: true,
+      ),
+    );
+    localDataSource = ExerciseLocalDataSource(db);
+    datasource = _MockSubstituteDatasource();
+    uuidResolver = _MockUuidResolver();
+    clock = DateTime.utc(2026, 11, 30, 10, 0);
+
+    repository = SubstituteRepositoryImpl(
+      datasource: datasource,
+      localDataSource: localDataSource,
+      db: db,
+      uuidResolver: uuidResolver,
+      cache: cache,
+      defaultUserId: userId,
+      now: () => clock,
+    );
+
+    // Insere exercício no catálogo local com tradução pt-BR
+    await localDataSource.insertExercises([
+      ExerciseLibraryTableCompanion.insert(
+        id: 'Dumbbell_Bench_Press',
+        externalId: 'Dumbbell_Bench_Press',
+        name: 'Supino Reto com Halteres',
+        updatedAt: DateTime(2026, 1, 1),
+      ),
+    ]);
+  });
+
+  tearDown(() async {
+    await db.close();
+  });
+
+  group('SubstituteRepositoryImpl', () {
+    test('chamada direta à IA com UUID resolvido a partir de slug', () async {
+      when(() => uuidResolver.resolve('bench_press_slug', allowRemote: false))
+          .thenAnswer((_) async => null);
+      when(() => uuidResolver.resolve('bench_press_slug', allowRemote: true))
+          .thenAnswer((_) async => canonicalUuid);
+
+      when(() => datasource.getAiSubstitutes(canonicalUuid)).thenAnswer(
+        (_) async => [
+          const SubstituteSuggestion(
+            id: 'matched-uuid-1',
+            externalId: 'Dumbbell_Bench_Press',
+            name: 'Dumbbell Bench Press',
+            equipment: 'dumbbell',
+            imageUrl: 'https://exemplo.com/supino.jpg',
+            reason: 'Excelente alternativa com halteres.',
+            isAi: true,
+          ),
+        ],
+      );
+
+      final result = await repository.getAiSubstitutes(
+        exerciseId: 'bench_press_slug',
+        userId: userId,
+      );
+
+      expect(result, hasLength(1));
+      expect(result.first.id, 'matched-uuid-1');
+      // Traduzido para pt-BR pelo catálogo local
+      expect(result.first.name, 'Supino Reto com Halteres');
+      expect(result.first.reason, 'Excelente alternativa com halteres.');
+      expect(result.first.isAi, isTrue);
+
+      verify(() => uuidResolver.resolve('bench_press_slug', allowRemote: true))
+          .called(1);
+      verify(() => datasource.getAiSubstitutes(canonicalUuid)).called(1);
+    });
+
+    test('cache de 7 dias: segunda chamada não consulta a rede', () async {
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: false))
+          .thenAnswer((_) async => canonicalUuid);
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: true))
+          .thenAnswer((_) async => canonicalUuid);
+
+      when(() => datasource.getAiSubstitutes(canonicalUuid)).thenAnswer(
+        (_) async => [
+          const SubstituteSuggestion(
+            id: 'sub-1',
+            externalId: 'Dumbbell_Bench_Press',
+            name: 'Dumbbell Bench Press',
+            equipment: 'dumbbell',
+            imageUrl: null,
+            reason: 'Opção similar',
+            isAi: true,
+          ),
+        ],
+      );
+
+      // Primeira chamada: vai à rede e preenche o cache
+      final first = await repository.getAiSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userId,
+      );
+      expect(first, hasLength(1));
+      verify(() => datasource.getAiSubstitutes(canonicalUuid)).called(1);
+
+      // Avança o relógio em 3 dias (dentro do TTL de 7 dias)
+      clock = clock.add(const Duration(days: 3));
+
+      // Segunda chamada: vem do cache, sem tocar no datasource
+      final second = await repository.getAiSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userId,
+      );
+      expect(second, hasLength(1));
+      expect(second.first.name, 'Supino Reto com Halteres');
+      verifyNoMoreInteractions(datasource);
+    });
+
+    test('rate limit 429 com cache salvo: retorna a resposta salva', () async {
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: false))
+          .thenAnswer((_) async => canonicalUuid);
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: true))
+          .thenAnswer((_) async => canonicalUuid);
+
+      // Pré-grava resposta salva no cache
+      await cache.write(
+        namespace: SubstituteRepositoryImpl.cacheNamespace,
+        userId: userId,
+        exerciseId: canonicalUuid,
+        data: {
+          'substitutes': [
+            {
+              'id': 'saved-1',
+              'external_id': 'Dumbbell_Bench_Press',
+              'name': 'Dumbbell Bench Press',
+              'equipment': 'dumbbell',
+              'reason': 'Resposta salva no cache',
+              'is_ai': true,
+            },
+          ],
+        },
+        fetchedAt: clock.subtract(const Duration(days: 8)), // expirado
+        nextAvailableAt: clock.add(const Duration(days: 4)),
+      );
+
+      // Simula que a chamada remota tomou 429
+      when(() => datasource.getAiSubstitutes(canonicalUuid))
+          .thenThrow(SubstituteRateLimited(clock.add(const Duration(days: 4))));
+
+      final result = await repository.getAiSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userId,
+      );
+
+      expect(result, hasLength(1));
+      expect(result.first.id, 'saved-1');
+      expect(result.first.name, 'Supino Reto com Halteres');
+      expect(result.first.reason, 'Resposta salva no cache');
+    });
+
+    test(
+      'rate limit 429 sem cache salvo: lança SubstituteException com data',
+      () async {
+        when(() => uuidResolver.resolve(canonicalUuid, allowRemote: false))
+            .thenAnswer((_) async => canonicalUuid);
+        when(() => uuidResolver.resolve(canonicalUuid, allowRemote: true))
+            .thenAnswer((_) async => canonicalUuid);
+
+        final nextAt = clock.add(const Duration(days: 5, hours: 2));
+        when(() => datasource.getAiSubstitutes(canonicalUuid))
+            .thenThrow(SubstituteRateLimited(nextAt));
+
+        expect(
+          () => repository.getAiSubstitutes(
+            exerciseId: canonicalUuid,
+            userId: userId,
+          ),
+          throwsA(
+            isA<SubstituteException>()
+                .having((e) => e.kind, 'kind', SubstituteErrorKind.rateLimited)
+                .having((e) => e.nextAvailableAt, 'nextAvailableAt', nextAt),
+          ),
+        );
+      },
+    );
+
+    test('erro de rede vira SubstituteException offline', () async {
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: false))
+          .thenAnswer((_) async => canonicalUuid);
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: true))
+          .thenAnswer((_) async => canonicalUuid);
+
+      when(() => datasource.getAiSubstitutes(canonicalUuid))
+          .thenThrow(const SocketException('Failed host lookup'));
+
+      expect(
+        () => repository.getAiSubstitutes(
+          exerciseId: canonicalUuid,
+          userId: userId,
+        ),
+        throwsA(
+          isA<SubstituteException>().having(
+            (e) => e.kind,
+            'kind',
+            SubstituteErrorKind.offline,
+          ),
+        ),
+      );
+    });
+  });
+}
