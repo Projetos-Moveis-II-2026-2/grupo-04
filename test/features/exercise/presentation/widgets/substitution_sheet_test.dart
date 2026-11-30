@@ -230,20 +230,71 @@ void main() {
       await tester.tap(find.text('Abrir'));
       await tester.pumpAndSettle();
 
-      // Exibe indicação de que está fora do catálogo
-      expect(
-        find.text('Exercício Raro Exótico (fora do catálogo)'),
-        findsOneWidget,
-      );
+      // Não deve exibir a indicação "(fora do catálogo)"
+      expect(find.textContaining('(fora do catálogo)'), findsNothing);
+      expect(find.text('Exercício Raro Exótico'), findsOneWidget);
 
       // Tenta clicar: a tela não deve fechar
-      await tester.tap(find.text('Exercício Raro Exótico (fora do catálogo)'));
+      await tester.tap(find.text('Exercício Raro Exótico'));
       await tester.pumpAndSettle();
 
       // Permanece aberto porque o item não é selecionável
       expect(find.text('Substituir exercício'), findsOneWidget);
     },
   );
+
+  testWidgets('resultado vazio da IA exibe mensagem clara em pt-BR', (
+    tester,
+  ) async {
+    when(
+      () => mockRepo.getSubstitutes(
+        exerciseId: 'ex-1',
+        userId: any(named: 'userId'),
+      ),
+    ).thenAnswer((_) async => const []);
+
+    when(
+      () => mockRepo.getCachedAiSubstitutes(
+        exerciseId: any(named: 'exerciseId'),
+        userId: any(named: 'userId'),
+      ),
+    ).thenReturn(null);
+
+    when(
+      () => mockRepo.getAiSubstitutes(
+        exerciseId: 'ex-1',
+        userId: any(named: 'userId'),
+      ),
+    ).thenAnswer((_) async => const []);
+
+    await tester.pumpWidget(
+      buildTestWidget(
+        repo: mockRepo,
+        child: Builder(
+          builder: (context) => Consumer(
+            builder: (context, ref, _) => ElevatedButton(
+              onPressed: () =>
+                  showExerciseSubstitutionSheet(context, ref, 'ex-1'),
+              child: const Text('Abrir'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Abrir'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pedir sugestões à IA'), findsOneWidget);
+
+    await tester.tap(find.text('Pedir sugestões à IA'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Nenhuma sugestão encontrada no catálogo para este exercício.'),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('erro anterior da IA não persiste ao reabrir o painel (Item 5)', (
     tester,

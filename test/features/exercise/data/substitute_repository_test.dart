@@ -333,5 +333,128 @@ void main() {
       expect(resA2, hasLength(1));
       verifyNoMoreInteractions(datasource);
     });
+
+    test('descarta sugestões sem matched_id (id vazio) que já estão no cache local', () async {
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: false))
+          .thenAnswer((_) async => canonicalUuid);
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: true))
+          .thenAnswer((_) async => canonicalUuid);
+
+      // Pré-grava cache antigo com itens com e sem matched_id
+      await cache.write(
+        namespace: SubstituteRepositoryImpl.cacheNamespace,
+        userId: userId,
+        exerciseId: canonicalUuid,
+        data: {
+          'substitutes': [
+            {
+              'id': '',
+              'name': 'Exercício Fora do Catálogo',
+              'equipment': 'other',
+              'reason': 'Sem correspondência',
+            },
+            {
+              'id': 'sub-valido',
+              'external_id': 'Dumbbell_Bench_Press',
+              'name': 'Dumbbell Bench Press',
+              'equipment': 'dumbbell',
+              'reason': 'Com correspondência',
+            },
+          ],
+        },
+        fetchedAt: clock,
+        nextAvailableAt: clock.add(const Duration(days: 7)),
+      );
+
+      final cached = repository.getCachedAiSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userId,
+      );
+      expect(cached, isNotNull);
+      expect(cached!, hasLength(1));
+      expect(cached.first.id, 'sub-valido');
+
+      final result = await repository.getAiSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userId,
+      );
+      expect(result, hasLength(1));
+      expect(result.first.id, 'sub-valido');
+      expect(result.first.name, 'Supino Reto com Halteres');
+      verifyZeroInteractions(datasource);
+    });
+
+    test('não grava resposta vazia da IA no cache', () async {
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: false))
+          .thenAnswer((_) async => canonicalUuid);
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: true))
+          .thenAnswer((_) async => canonicalUuid);
+
+      when(() => datasource.getAiSubstitutes(canonicalUuid))
+          .thenAnswer((_) async => const []);
+
+      final result = await repository.getAiSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userId,
+      );
+
+      expect(result, isEmpty);
+      verify(() => datasource.getAiSubstitutes(canonicalUuid)).called(1);
+
+      // Garante que nada foi gravado no cache
+      final cached = repository.getCachedAiSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userId,
+      );
+      expect(cached, isNull);
+    });
+
+    test('cache que contenha apenas itens sem id é tratado como vazio e não impede chamada', () async {
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: false))
+          .thenAnswer((_) async => canonicalUuid);
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: true))
+          .thenAnswer((_) async => canonicalUuid);
+
+      await cache.write(
+        namespace: SubstituteRepositoryImpl.cacheNamespace,
+        userId: userId,
+        exerciseId: canonicalUuid,
+        data: {
+          'substitutes': [
+            {'id': '', 'name': 'Exercício Inválido', 'matched_id': null},
+          ],
+        },
+        fetchedAt: clock,
+        nextAvailableAt: clock.add(const Duration(days: 7)),
+      );
+
+      // getCachedAiSubstitutes deve retornar null pois não há sugestões válidas
+      final cached = repository.getCachedAiSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userId,
+      );
+      expect(cached, isNull);
+
+      when(() => datasource.getAiSubstitutes(canonicalUuid)).thenAnswer(
+        (_) async => [
+          const SubstituteSuggestion(
+            id: 'novo-id',
+            externalId: 'Dumbbell_Bench_Press',
+            name: 'Dumbbell Bench Press',
+            equipment: 'dumbbell',
+            imageUrl: null,
+            isAi: true,
+          ),
+        ],
+      );
+
+      final result = await repository.getAiSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userId,
+      );
+      expect(result, hasLength(1));
+      expect(result.first.id, 'novo-id');
+      verify(() => datasource.getAiSubstitutes(canonicalUuid)).called(1);
+    });
   });
 }

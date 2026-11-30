@@ -164,4 +164,38 @@ void main() {
       expect(find.text('dumbbell'), findsNothing);
     },
   );
+
+  test('SubstituteAiNotifier transiciona para erro com mensagem pt-BR quando IA retorna vazia', () async {
+    const validUuid = '11111111-1111-4111-8111-111111111111';
+    when(() => mockDatasource.getAiSubstitutes(validUuid))
+        .thenAnswer((_) async => const []);
+
+    final container = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        substituteDatasourceProvider.overrideWithValue(mockDatasource),
+        exerciseUuidResolverProvider.overrideWithValue(
+          ExerciseUuidResolver(db),
+        ),
+        aiResponseCacheProvider.overrideWithValue(fakeCache),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final notifier = container.read(substituteAiProvider(validUuid).notifier);
+    expect(
+      container.read(substituteAiProvider(validUuid)),
+      const SubstituteAiIdle(),
+    );
+
+    await notifier.request();
+
+    final state = container.read(substituteAiProvider(validUuid));
+    expect(
+      state,
+      const SubstituteAiError(
+        'Nenhuma sugestão encontrada no catálogo para este exercício.',
+      ),
+    );
+  });
 }

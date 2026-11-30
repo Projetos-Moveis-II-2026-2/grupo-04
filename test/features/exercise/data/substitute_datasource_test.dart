@@ -60,7 +60,7 @@ void main() {
     verifyNever(() => functions.invoke(any(), body: any(named: 'body')));
   });
 
-  test('getAiSubstitutes invoca suggest-substitute na Edge Function', () async {
+  test('getAiSubstitutes invoca suggest-substitute e descarta sugestões sem matched_id', () async {
     when(() => functions.invoke('suggest-substitute', body: any(named: 'body')))
         .thenAnswer(
           (_) async => _TestResponse(
@@ -78,6 +78,12 @@ void main() {
                 {
                   'name': 'Exercicio Desconhecido',
                   'reason': 'sem match no catalogo.',
+                  'matched_id': null,
+                },
+                {
+                  'name': 'Exercicio Vazio',
+                  'reason': 'id vazio.',
+                  'matched_id': '   ',
                 },
               ],
             },
@@ -86,13 +92,10 @@ void main() {
 
     final result = await datasource.getAiSubstitutes('ex-1');
 
-    expect(result, hasLength(2));
+    expect(result, hasLength(1));
     expect(result[0].id, 'fb-1');
     expect(result[0].name, 'Flexão de Braço');
     expect(result[0].reason, isNotNull);
-    // item sem match no catálogo não é selecionável (id vazio)
-    expect(result[1].id, isEmpty);
-    expect(result[1].name, 'Exercicio Desconhecido');
   });
 
   test('getAiSubstitutes com 429 vira SubstituteRateLimited', () async {
