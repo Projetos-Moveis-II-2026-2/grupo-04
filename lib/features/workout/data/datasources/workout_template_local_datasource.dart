@@ -212,21 +212,21 @@ class WorkoutTemplateLocalDataSource {
               .go();
         }
 
-        // Se a sessão em andamento já havia sido sincronizada no Supabase,
-        // propaga a exclusão ao servidor enfileirando delete
-        if (inProgress.synced) {
-          await _db
-              .into(_db.syncQueue)
-              .insert(
-                SyncQueueCompanion.insert(
-                  targetTable: 'workout_sessions',
-                  recordId: inProgress.id,
-                  operation: 'delete',
-                  payload: jsonEncode(<String, dynamic>{'id': inProgress.id}),
-                  createdAt: DateTime.now(),
-                ),
-              );
-        }
+        // Sempre enfileira o delete da sessão na SyncQueue, sem depender de flag
+        // (a sessão pode ter subido e depois sido marcada synced=false por edição local).
+        // O delete remoto é idempotente e exercise_sets.session_id tem ON DELETE CASCADE,
+        // garantindo que nenhuma linha órfã permaneça no backend.
+        await _db
+            .into(_db.syncQueue)
+            .insert(
+              SyncQueueCompanion.insert(
+                targetTable: 'workout_sessions',
+                recordId: inProgress.id,
+                operation: 'delete',
+                payload: jsonEncode(<String, dynamic>{'id': inProgress.id}),
+                createdAt: DateTime.now(),
+              ),
+            );
 
         // Remove do banco local séries e sessão
         if (setIds.isNotEmpty) {
@@ -277,15 +277,12 @@ class WorkoutTemplateLocalDataSource {
               .get();
 
       for (final entry in pendingSessionUpserts) {
-        try {
-          final payload = jsonDecode(entry.payload) as Map<String, dynamic>;
-          if (payload['template_id'] == templateId) {
-            payload['template_id'] = null;
-            await (_db.update(_db.syncQueue)
-                  ..where((q) => q.id.equals(entry.id)))
-                .write(SyncQueueCompanion(payload: Value(jsonEncode(payload))));
-          }
-        } catch (_) {}
+        final payload = jsonDecode(entry.payload) as Map<String, dynamic>;
+        if (payload['template_id'] == templateId) {
+          payload['template_id'] = null;
+          await (_db.update(_db.syncQueue)..where((q) => q.id.equals(entry.id)))
+              .write(SyncQueueCompanion(payload: Value(jsonEncode(payload))));
+        }
       }
 
       return childIds;

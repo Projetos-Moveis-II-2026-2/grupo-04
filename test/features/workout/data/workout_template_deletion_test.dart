@@ -274,7 +274,7 @@ void main() {
       }
     });
 
-    test('sessão em andamento criada offline (nunca sincronizada) é descartada sem enfileirar delete remoto', () async {
+    test('sessão em andamento criada offline: é descartada localmente e enfileira delete na SyncQueue antes do delete da ficha', () async {
       // Simulador offline: gateway falha
       when(() => gateway.upsert(any(), any())).thenThrow(Exception('offline'));
       when(() => gateway.delete(any(), any())).thenThrow(Exception('offline'));
@@ -294,21 +294,50 @@ void main() {
       expect(sessionBefore, isNotNull);
       expect(sessionBefore!.synced, isFalse);
 
-      // Exclui a ficha
+      // Exclui a ficha offline
       await templateRepository.deleteTemplate(templateId);
 
       // A sessão deve ter sido descartada localmente
       expect(await sessionLocalDataSource.getSession(sessionId), isNull);
 
-      // A SyncQueue NÃO deve conter delete remoto para esta sessão nem upserts dela
+      // Na SyncQueue:
+      // 1. Não deve haver nenhum upsert residual da sessão
       final queueEntries = await db.select(db.syncQueue).get();
-      final sessionEntries = queueEntries.where(
-        (q) => q.targetTable == 'workout_sessions' && q.recordId == sessionId,
+      final sessionUpserts = queueEntries.where(
+        (q) =>
+            q.targetTable == 'workout_sessions' &&
+            q.recordId == sessionId &&
+            q.operation == 'upsert',
+      );
+      expect(sessionUpserts, isEmpty);
+
+      // 2. Deve haver a operação de delete da sessão (idempotente)
+      final sessionDeletes = queueEntries.where(
+        (q) =>
+            q.targetTable == 'workout_sessions' &&
+            q.recordId == sessionId &&
+            q.operation == 'delete',
+      );
+      expect(sessionDeletes, hasLength(1));
+
+      // 3. Ordem FIFO: o delete de workout_sessions vem antes do delete de workout_templates
+      final sessionDeleteIndex = queueEntries.indexWhere(
+        (q) =>
+            q.targetTable == 'workout_sessions' &&
+            q.recordId == sessionId &&
+            q.operation == 'delete',
+      );
+      final templateDeleteIndex = queueEntries.indexWhere(
+        (q) =>
+            q.targetTable == 'workout_templates' &&
+            q.recordId == templateId &&
+            q.operation == 'delete',
       );
       expect(
-        sessionEntries,
-        isEmpty,
-        reason: 'Sessão em andamento nunca sincronizada deve ser limpa da SyncQueue sem gerar delete remoto desnecessário',
+        sessionDeleteIndex < templateDeleteIndex,
+        isTrue,
+        reason:
+            'O delete da sessão deve preceder o delete da ficha na fila FIFO',
       );
     });
 
@@ -348,6 +377,51 @@ void main() {
         sessionDelete,
         hasLength(1),
         reason: 'Delete da sessão sincronizada deve permanecer na fila quando offline',
+      );
+    });
+
+    test('sessão em andamento já enviada, depois editada (synced=false), ficha excluída: enfileira delete na SyncQueue', () async {
+      final templateId = UuidV4.generate();
+      final template = createTemplate(templateId: templateId, name: 'Treino E');
+
+      // 1. Salva a ficha e inicia sessão com sucesso online
+      await templateRepository.saveTemplate(template);
+      final sessionId = await sessionRepository.startSession(
+        userId: userId,
+        template: template,
+      );
+      await syncQueue.processQueue();
+
+      final sessionBefore = await sessionLocalDataSource.getSession(sessionId);
+      expect(sessionBefore, isNotNull);
+      expect(sessionBefore!.synced, isTrue);
+
+      // 2. Edição local marca a sessão como synced=false (ex.: edição ou upsert em voo)
+      await (db.update(db.workoutSessions)
+            ..where((s) => s.id.equals(sessionId)))
+          .write(const WorkoutSessionsCompanion(synced: Value(false)));
+
+      // Simula estar offline para inspeção da fila
+      when(() => gateway.delete(any(), any())).thenThrow(Exception('offline'));
+
+      // 3. Exclui a ficha
+      await templateRepository.deleteTemplate(templateId);
+
+      // A sessão deve ter sido descartada localmente
+      expect(await sessionLocalDataSource.getSession(sessionId), isNull);
+
+      // Na SyncQueue DEVE haver a entrada de delete da sessão, mesmo com synced=false
+      final queueEntries = await db.select(db.syncQueue).get();
+      final sessionDelete = queueEntries.where(
+        (q) =>
+            q.targetTable == 'workout_sessions' &&
+            q.recordId == sessionId &&
+            q.operation == 'delete',
+      );
+      expect(
+        sessionDelete,
+        hasLength(1),
+        reason: 'Delete deve ser enfileirado para sessão em andamento mesmo se synced=false',
       );
     });
   });
