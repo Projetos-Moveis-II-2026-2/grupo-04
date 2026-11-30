@@ -1,9 +1,36 @@
 import '../entities/exercise_load_point.dart';
+import '../entities/exercise_progress_item.dart';
 import '../entities/monthly_workout_summary.dart';
 import '../entities/user_exercise_summary.dart';
+import '../entities/workout_progress_template.dart';
+import '../entities/workout_volume_point.dart';
 
 /// Contrato para o repositório de progresso e evolução de cargas.
 abstract interface class IProgressRepository {
+  /// Observa as fichas existentes que possuem sessões concluídas pelo [userId],
+  /// ordenadas pela data da sessão mais recente decrescente.
+  Stream<List<WorkoutProgressTemplate>> watchTemplatesWithCompletedSessions(
+    String userId,
+  );
+
+  /// Observa a série temporal de volume total (`total_volume_kg`) por sessão concluída
+  /// da ficha informada ([templateId]), ordenada cronologicamente por `startedAt`.
+  Stream<List<WorkoutVolumePoint>> watchTemplateVolumeProgression({
+    required String userId,
+    required String templateId,
+  });
+
+  /// Observa a lista de exercícios com séries concluídas com carga (`completed == true`, `weightKg > 0`).
+  ///
+  /// Se [templateId] for informado, filtra apenas sessões concluídas dessa ficha.
+  /// Se [templateId] for nulo, inclui todas as sessões concluídas do usuário ("Todos").
+  /// Retorna os exercícios com nome, músculos primários, última carga máxima, carga anterior
+  /// e tipo de variação.
+  Stream<List<ExerciseProgressItem>> watchExercisesProgress({
+    required String userId,
+    String? templateId,
+  });
+
   /// Observa a lista de exercícios que possuem séries registradas pelo usuário.
   /// Mapeia o ID do exercício para seu nome na biblioteca local (exercise_library).
   Stream<List<UserExerciseSummary>> watchUserExercisesWithLogs(String userId);

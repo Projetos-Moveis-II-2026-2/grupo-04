@@ -2,41 +2,69 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:olimpus/core/widgets/app_error_widget.dart';
 import 'package:olimpus/features/auth/presentation/providers/auth_providers.dart';
 
-import '../../domain/entities/exercise_load_point.dart';
-import '../../domain/entities/user_exercise_summary.dart';
+import '../../domain/entities/workout_progress_template.dart';
 import '../providers/progress_providers.dart';
-import '../widgets/exercise_load_chart.dart';
-import '../widgets/exercise_selector.dart';
+import '../widgets/exercise_progress_tile.dart';
+import '../widgets/exercise_search_field.dart';
 import '../widgets/monthly_calendar_section.dart';
+import '../widgets/muscle_filter_chips.dart';
 import '../widgets/progress_skeletons.dart';
 import '../widgets/streak_section.dart';
+import '../widgets/workout_selector_bar.dart';
+import '../widgets/workout_volume_chart.dart';
 
-/// Página principal da aba de Progresso e Evolução de Carga.
+/// Página principal da aba de Progresso e Evolução de Treino e Cargas.
 ///
-/// Apresenta os streaks de treino e hidratação, o calendário mensal de
-/// treinos concluídos e, reativamente,
-/// o histórico de cargas máximas por exercício,
-/// respeitando tema Material 3, ciclo de vida seguro (Riverpod) e estados
-/// de carregamento, erro, vazio e exibição gráfica.
+/// Apresenta os streaks, o calendário mensal e a nova visão de evolução por
+/// treino com seletor de fichas/Todos, gráfico de volume por sessão, filtro
+/// por grupos musculares e lista detalhada de exercícios com variação de carga.
 class ProgressPage extends ConsumerWidget {
   const ProgressPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(currentUserProvider);
-    final exercisesAsync = ref.watch(userExercisesWithProgressProvider);
+    final legacyExercisesAsync = ref.watch(userExercisesWithProgressProvider);
+    final templatesAsync = ref.watch(templatesWithCompletedSessionsProvider);
+    final rawExercisesAsync = ref.watch(
+      exercisesProgressForSelectedWorkoutProvider,
+    );
     final hasDemoAsync = ref.watch(hasDemoDataProgressionProvider);
     final hasDemoData = hasDemoAsync.value ?? false;
+
+    // Se a consulta legada/mockada emitir vazia, exibe o estado vazio imediatamente
+    if (legacyExercisesAsync.hasValue && legacyExercisesAsync.value!.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Evolução')),
+        body: _EmptyProgressView(
+          onSeedDemo: kDebugMode && user != null
+              ? () async {
+                  await ref
+                      .read(progressRepositoryProvider)
+                      .seedDemoData(user.id);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Dados de demonstração gerados com sucesso!',
+                        ),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  }
+                }
+              : null,
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Evolução'),
         actions: [
-          // Ações exclusivas para o modo Debug (Demonstração / Banca)
           if (kDebugMode && user != null)
             PopupMenuButton<String>(
               icon: const Icon(Icons.more_vert_rounded),
@@ -98,54 +126,75 @@ class ProgressPage extends ConsumerWidget {
             ),
         ],
       ),
-      body: exercisesAsync.when(
+      body: templatesAsync.when(
         loading: () => const ProgressPageSkeleton(),
         error: (error, stackTrace) => AppErrorWidget(
           error: error,
           stackTrace: stackTrace,
-          onRetry: () => ref.invalidate(userExercisesWithProgressProvider),
+          onRetry: () {
+            ref.invalidate(templatesWithCompletedSessionsProvider);
+            ref.invalidate(exercisesProgressForSelectedWorkoutProvider);
+          },
         ),
-        data: (exercises) {
-          if (exercises.isEmpty) {
-            return _EmptyProgressView(
-              onSeedDemo: kDebugMode && user != null
-                  ? () async {
-                      await ref
-                          .read(progressRepositoryProvider)
-                          .seedDemoData(user.id);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Dados de demonstração gerados com sucesso!',
-                            ),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                      }
-                    }
-                  : null,
-            );
-          }
+        data: (templates) {
+          return rawExercisesAsync.when(
+            loading: () => const ProgressPageSkeleton(),
+            error: (error, stackTrace) => AppErrorWidget(
+              error: error,
+              stackTrace: stackTrace,
+              onRetry: () =>
+                  ref.invalidate(exercisesProgressForSelectedWorkoutProvider),
+            ),
+            data: (rawExercises) {
+              final selectedWorkoutFilter = ref.watch(
+                selectedWorkoutFilterProvider,
+              );
 
-          return _ProgressDataView(
-            exercises: exercises,
-            hasDemoData: hasDemoData,
-            onClearDemo: kDebugMode && user != null
-                ? () async {
-                    await ref
-                        .read(progressRepositoryProvider)
-                        .clearDemoData(user.id);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Dados de demonstração removidos.'),
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
-                    }
-                  }
-                : null,
+              // Se não há fichas com sessões e a consulta de exercícios está vazia em "Todos"
+              if (templates.isEmpty &&
+                  rawExercises.isEmpty &&
+                  selectedWorkoutFilter == null) {
+                return _EmptyProgressView(
+                  onSeedDemo: kDebugMode && user != null
+                      ? () async {
+                          await ref
+                              .read(progressRepositoryProvider)
+                              .seedDemoData(user.id);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Dados de demonstração gerados com sucesso!',
+                                ),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          }
+                        }
+                      : null,
+                );
+              }
+
+              return _ProgressDataView(
+                templates: templates,
+                hasDemoData: hasDemoData,
+                onClearDemo: kDebugMode && user != null
+                    ? () async {
+                        await ref
+                            .read(progressRepositoryProvider)
+                            .clearDemoData(user.id);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Dados de demonstração removidos.'),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                      }
+                    : null,
+              );
+            },
           );
         },
       ),
@@ -153,7 +202,7 @@ class ProgressPage extends ConsumerWidget {
   }
 }
 
-/// Exibição quando ainda não há registros de treino para o usuário.
+/// Exibição quando ainda não há treinos ou séries concluídas com carga pelo usuário.
 class _EmptyProgressView extends StatelessWidget {
   const _EmptyProgressView({this.onSeedDemo});
 
@@ -207,8 +256,6 @@ class _EmptyProgressView extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 28),
-
-            // Botão exclusivo de debug para geração rápida de dados de demonstração
             if (kDebugMode && onSeedDemo != null) ...[
               FilledButton.icon(
                 icon: const Icon(Icons.science_outlined),
@@ -221,8 +268,6 @@ class _EmptyProgressView extends StatelessWidget {
               ),
               const SizedBox(height: 16),
             ],
-
-            // Atalho para consumo de água (mantendo a navegação do placeholder)
             FilledButton.tonalIcon(
               icon: const Icon(Icons.water_drop_rounded),
               label: const Text('Ver Consumo de Água'),
@@ -235,35 +280,44 @@ class _EmptyProgressView extends StatelessWidget {
   }
 }
 
-/// Exibição quando existem exercícios registrados e dados para o gráfico.
+/// Exibição quando existem dados de treino e evolução disponíveis.
 class _ProgressDataView extends ConsumerWidget {
   const _ProgressDataView({
-    required this.exercises,
+    required this.templates,
     required this.hasDemoData,
     this.onClearDemo,
   });
 
-  final List<UserExerciseSummary> exercises;
+  final List<WorkoutProgressTemplate> templates;
   final bool hasDemoData;
   final VoidCallback? onClearDemo;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final selectedExerciseId = ref.watch(activeExerciseIdProvider);
-    final progressionAsync = ref.watch(exerciseLoadProgressionProvider);
-
-    final selectedExercise = exercises.firstWhere(
-      (e) => e.exerciseId == selectedExerciseId,
-      orElse: () => exercises.first,
+    final selectedWorkoutId = ref.watch(selectedWorkoutFilterProvider);
+    final volumeProgressionAsync = ref.watch(
+      selectedTemplateVolumeProgressionProvider,
     );
+    final availableMuscleGroups = ref.watch(
+      availableMuscleGroupsForWorkoutProvider,
+    );
+    final selectedMuscleGroup = ref.watch(selectedMuscleGroupFilterProvider);
+    final searchQuery = ref.watch(exerciseSearchQueryProvider);
+    final filteredExercisesAsync = ref.watch(filteredExercisesProgressProvider);
+
+    // Identifica o nome da ficha atualmente selecionada (caso não seja "Todos")
+    final selectedTemplate = templates
+        .where((t) => t.id == selectedWorkoutId)
+        .firstOrNull;
+    final isSpecificWorkoutSelected = selectedTemplate != null;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 20.0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Banner discreto em debug indicando dados de demonstração ativos
+          // Banner de dados de demonstração em modo debug
           if (kDebugMode && hasDemoData && onClearDemo != null) ...[
             Container(
               margin: const EdgeInsets.only(bottom: 16),
@@ -307,46 +361,119 @@ class _ProgressDataView extends ConsumerWidget {
             ),
           ],
 
+          // Streak e Calendário
           const StreakSection(),
           const SizedBox(height: 16),
           const MonthlyCalendarSection(),
           const SizedBox(height: 24),
 
-          // Seletor de Exercício
+          // Seletor de Fichas e "Todos"
           Text(
-            'Exercício selecionado',
-            style: theme.textTheme.labelMedium?.copyWith(
+            'Visão por treino',
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 10),
+          WorkoutSelectorBar(
+            templates: templates,
+            selectedTemplateId: selectedWorkoutId,
+            onSelected: (templateId) {
+              ref
+                  .read(selectedWorkoutFilterProvider.notifier)
+                  .select(templateId);
+            },
+          ),
+          const SizedBox(height: 16),
+
+          // Gráfico de Volume (só exibido quando uma ficha específica estiver selecionada)
+          if (isSpecificWorkoutSelected) ...[
+            volumeProgressionAsync.when(
+              loading: () => const WorkoutVolumeChartSkeleton(),
+              error: (error, stackTrace) => AppErrorWidget(
+                error: error,
+                stackTrace: stackTrace,
+                onRetry: () =>
+                    ref.invalidate(selectedTemplateVolumeProgressionProvider),
+              ),
+              data: (points) {
+                if (points.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+                return WorkoutVolumeChart(
+                  templateName: selectedTemplate.name,
+                  points: points,
+                );
+              },
+            ),
+            const SizedBox(height: 20),
+          ],
+
+          // Busca por nome de exercício quando "Todos" estiver selecionado
+          if (!isSpecificWorkoutSelected) ...[
+            ExerciseSearchField(
+              initialQuery: searchQuery,
+              onChanged: (value) {
+                ref.read(exerciseSearchQueryProvider.notifier).setQuery(value);
+              },
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          // Chips de filtro por grupo muscular
+          if (availableMuscleGroups.isNotEmpty) ...[
+            Text(
+              'Músculos',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            MuscleFilterChips(
+              availableGroups: availableMuscleGroups,
+              selectedGroup: selectedMuscleGroup,
+              onSelected: (group) {
+                ref
+                    .read(selectedMuscleGroupFilterProvider.notifier)
+                    .select(group);
+              },
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          // Título da lista de exercícios
+          Text(
+            'Exercícios',
+            style: theme.textTheme.labelLarge?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               fontWeight: FontWeight.bold,
             ),
           ),
           const SizedBox(height: 8),
-          ExerciseSelector(
-            exercises: exercises,
-            selectedExerciseId: selectedExerciseId,
-            onChanged: (newId) {
-              if (newId != null) {
-                ref.read(selectedExerciseIdProvider.notifier).select(newId);
-              }
-            },
-          ),
 
-          const SizedBox(height: 20),
-
-          // Gráfico de evolução de carga
-          progressionAsync.when(
-            loading: () => const ExerciseLoadChartSkeleton(),
+          // Lista de exercícios com última carga e variação
+          filteredExercisesAsync.when(
+            loading: () => Column(
+              children: const [
+                ExerciseProgressTileSkeleton(),
+                ExerciseProgressTileSkeleton(),
+                ExerciseProgressTileSkeleton(),
+              ],
+            ),
             error: (error, stackTrace) => AppErrorWidget(
               error: error,
               stackTrace: stackTrace,
-              onRetry: () => ref.invalidate(exerciseLoadProgressionProvider),
+              onRetry: () =>
+                  ref.invalidate(exercisesProgressForSelectedWorkoutProvider),
             ),
-            data: (points) {
-              if (points.isEmpty) {
+            data: (exercises) {
+              if (exercises.isEmpty) {
                 return Card(
                   elevation: 0,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(16),
                     side: BorderSide(
                       color: theme.colorScheme.outlineVariant.withValues(
                         alpha: 0.3,
@@ -358,15 +485,23 @@ class _ProgressDataView extends ConsumerWidget {
                     child: Column(
                       children: [
                         Icon(
-                          Icons.fitness_center_outlined,
-                          size: 40,
+                          Icons.search_off_rounded,
+                          size: 36,
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          'Nenhuma série concluída com carga para este exercício.',
+                          'Nenhum exercício encontrado',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
                           textAlign: TextAlign.center,
-                          style: theme.textTheme.bodyMedium?.copyWith(
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Não há exercícios com séries concluídas com carga correspondentes aos filtros selecionados.',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
@@ -377,141 +512,29 @@ class _ProgressDataView extends ConsumerWidget {
               }
 
               return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ExerciseLoadChart(
-                    exerciseName: selectedExercise.name,
-                    points: points,
-                  ),
-                  const SizedBox(height: 20),
-                  _SessionHistoryList(points: points),
-                ],
+                children: exercises.map((item) {
+                  return ExerciseProgressTile(
+                    item: item,
+                    onTap: () {
+                      context.push(
+                        '/progress/exercise/${item.exerciseId}?name=${Uri.encodeComponent(item.name)}',
+                      );
+                    },
+                  );
+                }).toList(),
               );
             },
           ),
 
           const SizedBox(height: 24),
 
-          // Atalho complementar para hidratação
+          // Atalho para consumo de água
           FilledButton.tonalIcon(
             icon: const Icon(Icons.water_drop_rounded),
             label: const Text('Ver Consumo de Água'),
             onPressed: () => context.push('/water'),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// Lista resumida das sessões passadas do exercício com suas respectivas cargas máximas.
-class _SessionHistoryList extends StatelessWidget {
-  const _SessionHistoryList({required this.points});
-
-  final List<ExerciseLoadPoint> points;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final dateFormat = DateFormat('dd/MM/yyyy HH:mm');
-    final numberFormat = NumberFormat('#,##0.#', 'pt_BR');
-
-    // Exibe em ordem decrescente (mais recente primeiro)
-    final reversedPoints = points.reversed.toList();
-
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
-        ),
-      ),
-      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.25),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.history_rounded,
-                  size: 20,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Histórico de Sessões',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  '${points.length} treinos',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            const Divider(height: 1),
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: reversedPoints.length,
-              separatorBuilder: (_, _) => const Divider(height: 1),
-              itemBuilder: (context, index) {
-                final point = reversedPoints[index];
-                final isLatest = index == 0;
-
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10.0),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: isLatest
-                              ? theme.colorScheme.primaryContainer
-                              : theme.colorScheme.surfaceContainerHighest,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.fitness_center_rounded,
-                          size: 14,
-                          color: isLatest
-                              ? theme.colorScheme.onPrimaryContainer
-                              : theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          dateFormat.format(point.date),
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: isLatest
-                                ? FontWeight.bold
-                                : FontWeight.normal,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        '${numberFormat.format(point.maxWeightKg)} kg',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: isLatest ? theme.colorScheme.primary : null,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ],
-        ),
       ),
     );
   }

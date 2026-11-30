@@ -3,6 +3,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olimpus/core/database/app_database.dart';
 import 'package:olimpus/features/progress/data/repositories/progress_repository_impl.dart';
+import 'package:olimpus/features/progress/domain/entities/exercise_progress_item.dart';
 
 void main() {
   late AppDatabase db;
@@ -420,6 +421,416 @@ void main() {
           .watchUserExercisesWithLogs(userA)
           .first;
       expect(exercisesAfter, isEmpty);
+    });
+
+    group('Novas consultas da Issue #133', () {
+      const templateA = 'template-a';
+      const templateB = 'template-b';
+      const templateC = 'template-c'; // Sem sessões concluídas
+
+      setUp(() async {
+        final now = DateTime(2026, 10, 1, 10, 0);
+
+        // Insere templates
+        await db
+            .into(db.workoutTemplates)
+            .insert(
+              WorkoutTemplatesCompanion.insert(
+                id: templateA,
+                userId: userA,
+                name: 'Treino A - Peito',
+                updatedAt: now,
+              ),
+            );
+        await db
+            .into(db.workoutTemplates)
+            .insert(
+              WorkoutTemplatesCompanion.insert(
+                id: templateB,
+                userId: userA,
+                name: 'Treino B - Pernas',
+                updatedAt: now,
+              ),
+            );
+        await db
+            .into(db.workoutTemplates)
+            .insert(
+              WorkoutTemplatesCompanion.insert(
+                id: templateC,
+                userId: userA,
+                name: 'Treino C - Costas',
+                updatedAt: now,
+              ),
+            );
+      });
+
+      test('watchTemplatesWithCompletedSessions retorna apenas fichas existentes com sessões concluídas ordenadas pela mais recente', () async {
+        final d1 = DateTime(2026, 10, 5, 10, 0);
+        final d2 = DateTime(2026, 10, 10, 10, 0);
+        final d3 = DateTime(2026, 10, 15, 10, 0);
+
+        // Sessão do Treino A concluída em d1
+        await db
+            .into(db.workoutSessions)
+            .insert(
+              WorkoutSessionsCompanion.insert(
+                id: 'sess-a-1',
+                userId: userA,
+                templateId: const Value(templateA),
+                startedAt: d1,
+                completedAt: Value(d1.add(const Duration(hours: 1))),
+                totalVolumeKg: const Value(1200.0),
+                updatedAt: d1,
+              ),
+            );
+
+        // Sessão do Treino B concluída em d2 (mais recente que Treino A)
+        await db
+            .into(db.workoutSessions)
+            .insert(
+              WorkoutSessionsCompanion.insert(
+                id: 'sess-b-1',
+                userId: userA,
+                templateId: const Value(templateB),
+                startedAt: d2,
+                completedAt: Value(d2.add(const Duration(hours: 1))),
+                totalVolumeKg: const Value(2500.0),
+                updatedAt: d2,
+              ),
+            );
+
+        // Sessão do Treino C NÃO concluída (completedAt = null)
+        await db
+            .into(db.workoutSessions)
+            .insert(
+              WorkoutSessionsCompanion.insert(
+                id: 'sess-c-1',
+                userId: userA,
+                templateId: const Value(templateC),
+                startedAt: d3,
+                completedAt: const Value(null),
+                updatedAt: d3,
+              ),
+            );
+
+        // Sessão de treino livre concluída (templateId = null)
+        await db
+            .into(db.workoutSessions)
+            .insert(
+              WorkoutSessionsCompanion.insert(
+                id: 'sess-free-1',
+                userId: userA,
+                templateId: const Value(null),
+                startedAt: d3,
+                completedAt: Value(d3.add(const Duration(hours: 1))),
+                updatedAt: d3,
+              ),
+            );
+
+        final templates = await repository
+            .watchTemplatesWithCompletedSessions(userA)
+            .first;
+
+        // Somente Treino B e Treino A (Treino C não concluído e Treino Livre não é ficha)
+        expect(templates.length, 2);
+        // Treino B é mais recente (d2 > d1), logo vem primeiro
+        expect(templates[0].id, templateB);
+        expect(templates[0].name, 'Treino B - Pernas');
+        expect(templates[1].id, templateA);
+        expect(templates[1].name, 'Treino A - Peito');
+      });
+
+      test('watchTemplateVolumeProgression retorna volumes das sessões concluídas em ordem cronológica', () async {
+        final d1 = DateTime(2026, 10, 2, 10, 0);
+        final d2 = DateTime(2026, 10, 8, 10, 0);
+
+        await db
+            .into(db.workoutSessions)
+            .insert(
+              WorkoutSessionsCompanion.insert(
+                id: 'sess-v-2',
+                userId: userA,
+                templateId: const Value(templateA),
+                startedAt: d2,
+                completedAt: Value(d2.add(const Duration(hours: 1))),
+                totalVolumeKg: const Value(1500.0),
+                updatedAt: d2,
+              ),
+            );
+        await db
+            .into(db.workoutSessions)
+            .insert(
+              WorkoutSessionsCompanion.insert(
+                id: 'sess-v-1',
+                userId: userA,
+                templateId: const Value(templateA),
+                startedAt: d1,
+                completedAt: Value(d1.add(const Duration(hours: 1))),
+                totalVolumeKg: const Value(1200.0),
+                updatedAt: d1,
+              ),
+            );
+
+        final volumes = await repository
+            .watchTemplateVolumeProgression(
+              userId: userA,
+              templateId: templateA,
+            )
+            .first;
+
+        expect(volumes.length, 2);
+        expect(volumes[0].sessionId, 'sess-v-1');
+        expect(volumes[0].volumeKg, 1200.0);
+        expect(volumes[1].sessionId, 'sess-v-2');
+        expect(volumes[1].volumeKg, 1500.0);
+      });
+
+      test('watchExercisesProgress calcula variação de carga (up, down, stable, none) e filtra por ficha', () async {
+        final d1 = DateTime(2026, 10, 1, 10, 0);
+        final d2 = DateTime(2026, 10, 5, 10, 0);
+        final d3 = DateTime(2026, 10, 10, 10, 0);
+
+        // Sessão 1 do Treino A: Supino com 60 kg (completed: true)
+        await db
+            .into(db.workoutSessions)
+            .insert(
+              WorkoutSessionsCompanion.insert(
+                id: 's-ex-1',
+                userId: userA,
+                templateId: const Value(templateA),
+                startedAt: d1,
+                completedAt: Value(d1.add(const Duration(hours: 1))),
+                updatedAt: d1,
+              ),
+            );
+        await db
+            .into(db.exerciseSets)
+            .insert(
+              ExerciseSetsCompanion.insert(
+                id: 'set-ex-1',
+                sessionId: 's-ex-1',
+                exerciseId: exBench,
+                setNumber: 1,
+                weightKg: const Value(60.0),
+                completed: const Value(true),
+                createdAt: d1,
+                updatedAt: d1,
+              ),
+            );
+
+        // Sessão 2 do Treino A: Supino com 65 kg (alta!)
+        await db
+            .into(db.workoutSessions)
+            .insert(
+              WorkoutSessionsCompanion.insert(
+                id: 's-ex-2',
+                userId: userA,
+                templateId: const Value(templateA),
+                startedAt: d2,
+                completedAt: Value(d2.add(const Duration(hours: 1))),
+                updatedAt: d2,
+              ),
+            );
+        await db
+            .into(db.exerciseSets)
+            .insert(
+              ExerciseSetsCompanion.insert(
+                id: 'set-ex-2',
+                sessionId: 's-ex-2',
+                exerciseId: exBench,
+                setNumber: 1,
+                weightKg: const Value(65.0),
+                completed: const Value(true),
+                createdAt: d2,
+                updatedAt: d2,
+              ),
+            );
+
+        // Sessão do Treino B: Agachamento com 100 kg (1 sessão só -> variation: none)
+        await db
+            .into(db.workoutSessions)
+            .insert(
+              WorkoutSessionsCompanion.insert(
+                id: 's-ex-3',
+                userId: userA,
+                templateId: const Value(templateB),
+                startedAt: d3,
+                completedAt: Value(d3.add(const Duration(hours: 1))),
+                updatedAt: d3,
+              ),
+            );
+        await db
+            .into(db.exerciseSets)
+            .insert(
+              ExerciseSetsCompanion.insert(
+                id: 'set-ex-3',
+                sessionId: 's-ex-3',
+                exerciseId: exSquat,
+                setNumber: 1,
+                weightKg: const Value(100.0),
+                completed: const Value(true),
+                createdAt: d3,
+                updatedAt: d3,
+              ),
+            );
+
+        // 1. Filtrando por Treino A
+        final listA = await repository
+            .watchExercisesProgress(userId: userA, templateId: templateA)
+            .first;
+
+        expect(listA.length, 1);
+        expect(listA.first.exerciseId, exBench);
+        expect(listA.first.lastWeightKg, 65.0);
+        expect(listA.first.previousWeightKg, 60.0);
+        expect(listA.first.variation, WeightVariationType.up);
+        expect(listA.first.weightDiffKg, 5.0);
+
+        // 2. Filtrando por Treino B
+        final listB = await repository
+            .watchExercisesProgress(userId: userA, templateId: templateB)
+            .first;
+
+        expect(listB.length, 1);
+        expect(listB.first.exerciseId, exSquat);
+        expect(listB.first.lastWeightKg, 100.0);
+        expect(listB.first.previousWeightKg, isNull);
+        expect(listB.first.variation, WeightVariationType.none);
+
+        // 3. Filtrando por Todos (templateId == null)
+        final listAll = await repository
+            .watchExercisesProgress(userId: userA, templateId: null)
+            .first;
+
+        expect(listAll.length, 2);
+        expect(listAll.any((e) => e.exerciseId == exBench), isTrue);
+        expect(listAll.any((e) => e.exerciseId == exSquat), isTrue);
+      });
+
+      test('exercícios sem série concluída com carga não aparecem em watchExercisesProgress', () async {
+        final now = DateTime(2026, 10, 20, 10, 0);
+
+        await db
+            .into(db.workoutSessions)
+            .insert(
+              WorkoutSessionsCompanion.insert(
+                id: 'sess-no-weight',
+                userId: userA,
+                templateId: const Value(templateA),
+                startedAt: now,
+                completedAt: Value(now.add(const Duration(hours: 1))),
+                updatedAt: now,
+              ),
+            );
+
+        // Série não concluída
+        await db
+            .into(db.exerciseSets)
+            .insert(
+              ExerciseSetsCompanion.insert(
+                id: 'set-not-completed',
+                sessionId: 'sess-no-weight',
+                exerciseId: exBench,
+                setNumber: 1,
+                weightKg: const Value(80.0),
+                completed: const Value(false),
+                createdAt: now,
+                updatedAt: now,
+              ),
+            );
+
+        // Série com peso 0
+        await db
+            .into(db.exerciseSets)
+            .insert(
+              ExerciseSetsCompanion.insert(
+                id: 'set-zero-weight',
+                sessionId: 'sess-no-weight',
+                exerciseId: exSquat,
+                setNumber: 1,
+                weightKg: const Value(0.0),
+                completed: const Value(true),
+                createdAt: now,
+                updatedAt: now,
+              ),
+            );
+
+        final result = await repository
+            .watchExercisesProgress(userId: userA, templateId: templateA)
+            .first;
+
+        expect(result, isEmpty);
+      });
+
+      test('um exercício presente em duas fichas mostra a mesma curva completa em watchExerciseLoadProgression', () async {
+        final d1 = DateTime(2026, 10, 1, 10, 0);
+        final d2 = DateTime(2026, 10, 5, 10, 0);
+
+        // Supino feito no Treino A com 60 kg
+        await db
+            .into(db.workoutSessions)
+            .insert(
+              WorkoutSessionsCompanion.insert(
+                id: 'sess-cross-a',
+                userId: userA,
+                templateId: const Value(templateA),
+                startedAt: d1,
+                completedAt: Value(d1.add(const Duration(hours: 1))),
+                updatedAt: d1,
+              ),
+            );
+        await db
+            .into(db.exerciseSets)
+            .insert(
+              ExerciseSetsCompanion.insert(
+                id: 'set-cross-1',
+                sessionId: 'sess-cross-a',
+                exerciseId: exBench,
+                setNumber: 1,
+                weightKg: const Value(60.0),
+                completed: const Value(true),
+                createdAt: d1,
+                updatedAt: d1,
+              ),
+            );
+
+        // Supino feito no Treino B com 65 kg
+        await db
+            .into(db.workoutSessions)
+            .insert(
+              WorkoutSessionsCompanion.insert(
+                id: 'sess-cross-b',
+                userId: userA,
+                templateId: const Value(templateB),
+                startedAt: d2,
+                completedAt: Value(d2.add(const Duration(hours: 1))),
+                updatedAt: d2,
+              ),
+            );
+        await db
+            .into(db.exerciseSets)
+            .insert(
+              ExerciseSetsCompanion.insert(
+                id: 'set-cross-2',
+                sessionId: 'sess-cross-b',
+                exerciseId: exBench,
+                setNumber: 1,
+                weightKg: const Value(65.0),
+                completed: const Value(true),
+                createdAt: d2,
+                updatedAt: d2,
+              ),
+            );
+
+        // A consulta de curva do exercício (usada no detalhe) retorna ambas as sessões
+        final progression = await repository
+            .watchExerciseLoadProgression(userId: userA, exerciseId: exBench)
+            .first;
+
+        expect(progression.length, 2);
+        expect(progression[0].maxWeightKg, 60.0);
+        expect(progression[1].maxWeightKg, 65.0);
+      });
     });
   });
 }
