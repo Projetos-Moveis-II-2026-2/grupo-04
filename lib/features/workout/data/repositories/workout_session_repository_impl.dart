@@ -101,6 +101,37 @@ class WorkoutSessionRepositoryImpl implements IWorkoutSessionRepository {
   }
 
   @override
+  Future<void> discardSession(String sessionId) async {
+    final session = await _localDataSource.getSession(sessionId);
+    if (session == null) return;
+    final sets = await _localDataSource.getSetsOf(sessionId);
+
+    // 1. Limpa da SyncQueue qualquer operação pendente para a sessão e suas séries
+    await _localDataSource.clearPendingSync(_sessionsTable, sessionId);
+    for (final set in sets) {
+      await _localDataSource.clearPendingSync(_setsTable, set.id);
+    }
+
+    // 2. Sempre enfileira o delete da sessão na SyncQueue, sem depender de flag
+    // (a sessão pode ter subido e depois sido marcada synced=false por edição local).
+    // O delete remoto é idempotente e exercise_sets.session_id tem ON DELETE CASCADE,
+    // garantindo que nenhuma linha órfã permaneça no backend.
+    await _syncQueueService.enqueue(
+      _sessionsTable,
+      sessionId,
+      'delete',
+      <String, dynamic>{'id': sessionId},
+    );
+
+    // 3. Remove localmente sessão e séries do Drift
+    await _localDataSource.discardSession(sessionId);
+
+    // 4. Tenta enviar o delete ao servidor imediatamente (se houver flush em andamento,
+    // o SyncQueueService continua drenando as novas entradas).
+    unawaited(_tryFlushQueue());
+  }
+
+  @override
   Future<void> substituteExercise({
     required String sessionId,
     required String oldExerciseId,

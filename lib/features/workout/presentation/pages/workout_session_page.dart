@@ -133,7 +133,56 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
   }
 
   Future<void> _finish(WorkoutSessionEntity session) async {
-    final pendingSets = session.totalSets - session.completedSets;
+    final completed = session.exercises.fold<int>(
+      0,
+      (sum, e) => sum + e.sets.where((s) => _current(s).completed).length,
+    );
+
+    if (completed == 0) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Treino sem séries'),
+          content: const Text(
+            'É necessário concluir ao menos uma série para salvar o treino.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Continuar treino'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Descartar treino'),
+            ),
+          ],
+        ),
+      );
+      if (discard != true || !mounted) return;
+
+      setState(() => _finishing = true);
+      try {
+        await ref.read(discardWorkoutSessionUseCaseProvider)(widget.sessionId);
+        if (!mounted) return;
+        ref.read(restTimerProvider.notifier).stop();
+        context.showSuccessSnackBar('Treino descartado');
+        final popped = await Navigator.of(context).maybePop();
+        if (popped || !mounted) return;
+        final router = GoRouter.maybeOf(context);
+        if (router != null) {
+          router.go('/workout');
+        } else {
+          setState(() => _finishing = false);
+        }
+      } on Object catch (e) {
+        if (!mounted) return;
+        setState(() => _finishing = false);
+        context.showErrorSnackBar(e);
+      }
+      return;
+    }
+
+    final pendingSets = session.totalSets - completed;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(

@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:olimpus/core/database/app_database.dart';
 import 'package:olimpus/core/utils/uuid.dart';
+import 'package:olimpus/features/workout/domain/entities/empty_workout_exception.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_session_entity.dart';
 import 'package:olimpus/features/workout/domain/usecases/compute_volume.dart';
 
@@ -80,6 +81,7 @@ class FreeWorkoutRepository {
 
   /// Conclui o treino livre gravando `completed_at` e `total_volume_kg`
   /// (mesma regra da execução por ficha, para o histórico somar certo).
+  /// Lança [EmptyWorkoutException] se não houver séries concluídas.
   Future<void> finishWorkout(String userId) {
     return _db.transaction(() async {
       final now = DateTime.now();
@@ -87,12 +89,21 @@ class FreeWorkoutRepository {
         _db.workoutSessions,
       )..where((_) => _activeWorkout(userId))).get();
 
+      if (active.isEmpty) {
+        throw const EmptyWorkoutException();
+      }
+
       for (final session in active) {
         final sets = await (_db.select(
           _db.exerciseSets,
         )..where((s) => s.sessionId.equals(session.id))).get();
+        final completedSets = sets.where((s) => s.completed).toList();
+        if (completedSets.isEmpty) {
+          throw const EmptyWorkoutException();
+        }
+
         final volume = const ComputeVolume().ofSets(
-          sets.map(
+          completedSets.map(
             (s) => SessionSet(
               id: s.id,
               sessionId: s.sessionId,

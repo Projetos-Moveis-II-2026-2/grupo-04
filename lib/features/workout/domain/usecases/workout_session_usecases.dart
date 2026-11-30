@@ -57,6 +57,14 @@ class CompleteWorkoutSession {
   Future<void> call(String sessionId) => _repository.completeSession(sessionId);
 }
 
+class DiscardWorkoutSession {
+  const DiscardWorkoutSession(this._repository);
+
+  final IWorkoutSessionRepository _repository;
+
+  Future<void> call(String sessionId) => _repository.discardSession(sessionId);
+}
+
 class SubstituteWorkoutSessionExercise {
   const SubstituteWorkoutSessionExercise(this._repository);
 
