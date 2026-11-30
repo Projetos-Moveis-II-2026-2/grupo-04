@@ -1,6 +1,7 @@
 import 'dart:async' as dart_async;
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:olimpus/core/ai/ai_response_cache.dart';
 import 'package:olimpus/core/database/exercise_uuid_resolver.dart';
 import 'package:olimpus/core/errors/app_exception.dart';
@@ -100,6 +101,7 @@ class LoadSuggestionRepositoryImpl implements ILoadSuggestionRepository {
         fromCache: false,
       );
     } on SuggestionRateLimited catch (error) {
+      debugPrint('[IA] suggest-load falhou: $error');
       final saved = _findCached(
         userId: userId,
         keys: [resolvedUuid, exerciseId],
@@ -192,6 +194,8 @@ class LoadSuggestionRepositoryImpl implements ILoadSuggestionRepository {
 
   LoadSuggestionException _mapError(Object error) {
     if (error is LoadSuggestionException) return error;
+
+    debugPrint('[IA] suggest-load falhou: $error');
 
     if (error is FunctionException) {
       if (error.status == 404) {

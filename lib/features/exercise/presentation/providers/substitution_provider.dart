@@ -1,54 +1,22 @@
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:olimpus/core/ai/ai_providers.dart';
-import 'package:olimpus/core/ai/ai_response_cache.dart';
-import 'package:olimpus/core/database/exercise_uuid_resolver.dart';
 import 'package:olimpus/core/database/sync/sync_providers.dart';
 import 'package:olimpus/core/providers.dart';
+import 'package:olimpus/features/auth/presentation/providers/auth_providers.dart';
 import 'package:olimpus/features/exercise/data/datasources/exercise_local_datasource.dart';
 import 'package:olimpus/features/exercise/data/datasources/substitute_datasource.dart';
 import 'package:olimpus/features/exercise/data/repositories/substitute_repository_impl.dart';
 import 'package:olimpus/features/exercise/domain/repositories/i_substitute_repository.dart';
 import 'package:olimpus/features/workout/presentation/providers/workout_template_providers.dart';
 
-class InMemoryAiResponseCache implements IAiResponseCache {
-  final Map<String, CachedAiResponse> _storage = {};
-
-  @override
-  CachedAiResponse? read({
-    required String namespace,
-    required String userId,
-    required String exerciseId,
-  }) => _storage['$namespace:$userId:$exerciseId'];
-
-  @override
-  Future<void> write({
-    required String namespace,
-    required String userId,
-    required String exerciseId,
-    required Map<String, dynamic> data,
-    required DateTime fetchedAt,
-    DateTime? nextAvailableAt,
-  }) async {
-    final utcFetchedAt = fetchedAt.toUtc();
-    _storage['$namespace:$userId:$exerciseId'] = CachedAiResponse(
-      data: data,
-      fetchedAt: utcFetchedAt,
-      nextAvailableAt:
-          nextAvailableAt?.toUtc() ??
-          utcFetchedAt.add(SharedPreferencesAiResponseCache.defaultTtl),
-    );
-  }
-
-  @override
-  Future<void> remove({
-    required String namespace,
-    required String userId,
-    required String exerciseId,
-  }) async {
-    _storage.remove('$namespace:$userId:$exerciseId');
-  }
-}
+export 'package:olimpus/features/exercise/data/datasources/substitute_datasource.dart'
+    show
+        SubstituteSuggestion,
+        SubstituteException,
+        SubstituteErrorKind,
+        SubstituteRateLimited;
 
 final substituteDatasourceProvider = Provider<SubstituteDatasource>((ref) {
   return SubstituteDatasource(ref.watch(supabaseClientProvider));
@@ -57,20 +25,9 @@ final substituteDatasourceProvider = Provider<SubstituteDatasource>((ref) {
 final substituteRepositoryProvider = Provider<ISubstituteRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
   final datasource = ref.watch(substituteDatasourceProvider);
-
-  IExerciseUuidResolver uuidResolver;
-  try {
-    uuidResolver = ref.watch(exerciseUuidResolverProvider);
-  } on Object {
-    uuidResolver = ExerciseUuidResolver(db);
-  }
-
-  IAiResponseCache cache;
-  try {
-    cache = ref.watch(aiResponseCacheProvider);
-  } on Object {
-    cache = InMemoryAiResponseCache();
-  }
+  final uuidResolver = ref.watch(exerciseUuidResolverProvider);
+  final cache = ref.watch(aiResponseCacheProvider);
+  final currentUser = ref.watch(currentUserProvider);
 
   return SubstituteRepositoryImpl(
     datasource: datasource,
@@ -78,12 +35,12 @@ final substituteRepositoryProvider = Provider<ISubstituteRepository>((ref) {
     db: db,
     uuidResolver: uuidResolver,
     cache: cache,
-    defaultUserId: 'local-user',
+    defaultUserId: currentUser?.id ?? 'local-user',
     ensureCatalogSynced: () async {
       try {
         await ref.read(workoutTemplateRepositoryProvider).ensureCatalogSynced();
-      } on Object {
-        // Fallback silencioso em testes unitários
+      } on Object catch (e) {
+        debugPrint('ensureCatalogSynced falhou: $e');
       }
     },
   );
@@ -96,7 +53,8 @@ final substituteRepositoryProvider = Provider<ISubstituteRepository>((ref) {
 final substitutesProvider = FutureProvider.autoDispose
     .family<List<SubstituteSuggestion>, String>((ref, exerciseId) async {
       final repository = ref.watch(substituteRepositoryProvider);
-      return repository.getSubstitutes(exerciseId: exerciseId);
+      final userId = ref.watch(currentUserProvider)?.id;
+      return repository.getSubstitutes(exerciseId: exerciseId, userId: userId);
     });
 
 /// Estados para a solicitação da IA sob demanda no Bottom Sheet.
@@ -141,7 +99,11 @@ class SubstituteAiNotifier extends Notifier<SubstituteAiState> {
   @override
   SubstituteAiState build() {
     final repo = ref.watch(substituteRepositoryProvider);
-    final cached = repo.getCachedAiSubstitutes(exerciseId: exerciseId);
+    final userId = ref.watch(currentUserProvider)?.id;
+    final cached = repo.getCachedAiSubstitutes(
+      exerciseId: exerciseId,
+      userId: userId,
+    );
     if (cached != null && cached.isNotEmpty) {
       return SubstituteAiData(cached);
     }
@@ -153,7 +115,11 @@ class SubstituteAiNotifier extends Notifier<SubstituteAiState> {
     state = const SubstituteAiLoading();
     try {
       final repo = ref.read(substituteRepositoryProvider);
-      final results = await repo.getAiSubstitutes(exerciseId: exerciseId);
+      final userId = ref.read(currentUserProvider)?.id;
+      final results = await repo.getAiSubstitutes(
+        exerciseId: exerciseId,
+        userId: userId,
+      );
       if (!ref.mounted) return;
       state = SubstituteAiData(results);
     } on SubstituteException catch (e) {
@@ -168,7 +134,7 @@ class SubstituteAiNotifier extends Notifier<SubstituteAiState> {
   }
 }
 
-final substituteAiProvider =
-    NotifierProvider.family<SubstituteAiNotifier, SubstituteAiState, String>(
+final substituteAiProvider = NotifierProvider.autoDispose
+    .family<SubstituteAiNotifier, SubstituteAiState, String>(
       SubstituteAiNotifier.new,
     );

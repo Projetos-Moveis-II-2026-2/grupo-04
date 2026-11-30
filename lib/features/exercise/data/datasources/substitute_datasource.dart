@@ -186,14 +186,6 @@ class SubstituteDatasource {
     }
   }
 
-  /// Método compatível com o comportamento original: tenta catálogo; se vazio, chama fallback.
-  Future<List<SubstituteSuggestion>> getSubstitutes(String exerciseId) async {
-    final structured = await getCatalogSubstitutes(exerciseId);
-    if (structured.isNotEmpty) return structured;
-
-    return getAiSubstitutes(exerciseId);
-  }
-
   static bool isNetworkError(Object error) {
     if (error is SocketException ||
         error is dart_async.TimeoutException ||

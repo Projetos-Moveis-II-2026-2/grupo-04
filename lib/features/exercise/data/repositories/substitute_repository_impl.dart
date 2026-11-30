@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:olimpus/core/ai/ai_response_cache.dart';
 import 'package:olimpus/core/database/app_database.dart';
 import 'package:olimpus/core/database/exercise_uuid_resolver.dart';
@@ -46,7 +47,7 @@ class SubstituteRepositoryImpl implements ISubstituteRepository {
     final targetId = resolvedUuid ?? exerciseId;
 
     try {
-      final suggestions = await datasource.getSubstitutes(targetId);
+      final suggestions = await datasource.getCatalogSubstitutes(targetId);
       final localized = await _localizeSuggestions(suggestions);
       return localized;
     } on Object catch (error) {
@@ -146,6 +147,7 @@ class SubstituteRepositoryImpl implements ISubstituteRepository {
       final localized = await _localizeSuggestions(suggestions);
       return localized;
     } on SubstituteRateLimited catch (error) {
+      debugPrint('[IA] suggest-substitute falhou: $error');
       // Requisito 2: em 429 mostrar a salva se houver, senão mensagem de limite com a data
       final saved = _findCached(
         userId: effectiveUserId,
@@ -161,6 +163,7 @@ class SubstituteRepositoryImpl implements ISubstituteRepository {
         nextAvailableAt: error.nextAvailableAt,
       );
     } on Object catch (error) {
+      debugPrint('[IA] suggest-substitute falhou: $error');
       throw _mapError(error);
     }
   }
@@ -194,8 +197,8 @@ class SubstituteRepositoryImpl implements ISubstituteRepository {
       try {
         await ensureCatalogSynced!();
         row = await _findExerciseRow(trimmed);
-      } on Object {
-        // Ignora erro de sync e segue com fallback
+      } on Object catch (e) {
+        debugPrint('ensureCatalogSynced falhou: $e');
       }
     }
 
@@ -333,6 +336,8 @@ class SubstituteRepositoryImpl implements ISubstituteRepository {
 
   SubstituteException _mapError(Object error) {
     if (error is SubstituteException) return error;
+
+    debugPrint('[IA] suggest-substitute falhou: $error');
 
     if (error is FunctionException) {
       if (error.status == 429) {

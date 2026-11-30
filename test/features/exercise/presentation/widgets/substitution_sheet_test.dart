@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
-import 'package:olimpus/features/exercise/data/datasources/substitute_datasource.dart';
 import 'package:olimpus/features/exercise/domain/repositories/i_substitute_repository.dart';
 import 'package:olimpus/features/exercise/presentation/providers/substitution_provider.dart';
 import 'package:olimpus/features/exercise/presentation/widgets/substitution_sheet.dart';
@@ -245,4 +244,92 @@ void main() {
       expect(find.text('Substituir exercício'), findsOneWidget);
     },
   );
+
+  testWidgets('erro anterior da IA não persiste ao reabrir o painel (Item 5)', (
+    tester,
+  ) async {
+    when(
+      () => mockRepo.getSubstitutes(
+        exerciseId: 'ex-1',
+        userId: any(named: 'userId'),
+      ),
+    ).thenAnswer(
+      (_) async => const [
+        SubstituteSuggestion(
+          id: 'catalog-1',
+          name: 'Supino Halteres',
+          equipment: 'dumbbell',
+          imageUrl: null,
+        ),
+      ],
+    );
+
+    when(
+      () => mockRepo.getCachedAiSubstitutes(
+        exerciseId: any(named: 'exerciseId'),
+        userId: any(named: 'userId'),
+      ),
+    ).thenReturn(null);
+
+    // Simula falha da IA na primeira tentativa
+    when(
+      () => mockRepo.getAiSubstitutes(
+        exerciseId: 'ex-1',
+        userId: any(named: 'userId'),
+      ),
+    ).thenThrow(const SubstituteException(SubstituteErrorKind.unavailable));
+
+    await tester.pumpWidget(
+      buildTestWidget(
+        repo: mockRepo,
+        child: Builder(
+          builder: (context) => Consumer(
+            builder: (context, ref, _) => ElevatedButton(
+              onPressed: () =>
+                  showExerciseSubstitutionSheet(context, ref, 'ex-1'),
+              child: const Text('Abrir'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // 1. Abre o sheet
+    await tester.tap(find.text('Abrir'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pedir sugestões à IA'), findsOneWidget);
+
+    // 2. Clica em "Pedir sugestões à IA", que falha
+    await tester.tap(find.text('Pedir sugestões à IA'));
+    await tester.pumpAndSettle();
+
+    // Erro exibido na tela
+    expect(
+      find.text(
+        'Assistente de IA temporariamente indisponível. Tente novamente mais tarde.',
+      ),
+      findsOneWidget,
+    );
+
+    // 3. Fecha o painel tocando no botão Fechar
+    await tester.tap(find.byTooltip('Fechar'));
+    await tester.pumpAndSettle();
+
+    // Painel está fechado
+    expect(find.text('Substituir exercício'), findsNothing);
+
+    // 4. Reabre o painel para o mesmo exercício
+    await tester.tap(find.text('Abrir'));
+    await tester.pumpAndSettle();
+
+    // 5. O erro anterior da IA NÃO DEVE persistir! O botão da IA volta limpo
+    expect(
+      find.text(
+        'Assistente de IA temporariamente indisponível. Tente novamente mais tarde.',
+      ),
+      findsNothing,
+    );
+    expect(find.text('Pedir sugestões à IA'), findsOneWidget);
+  });
 }

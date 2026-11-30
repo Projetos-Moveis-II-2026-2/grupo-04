@@ -240,5 +240,98 @@ void main() {
         ),
       );
     });
+
+    test('catálogo vazio com resposta salva no cache não invoca a Edge Function (Item 1)', () async {
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: false))
+          .thenAnswer((_) async => canonicalUuid);
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: true))
+          .thenAnswer((_) async => canonicalUuid);
+
+      // RPC find_substitutes retorna vazio (catálogo vazio)
+      when(() => datasource.getCatalogSubstitutes(canonicalUuid))
+          .thenAnswer((_) async => const []);
+
+      // Salva resposta fresca no cache sob o namespace exercise_substitute
+      await cache.write(
+        namespace: SubstituteRepositoryImpl.cacheNamespace,
+        userId: userId,
+        exerciseId: canonicalUuid,
+        data: {
+          'substitutes': [
+            {
+              'id': 'cached-fallback-id',
+              'external_id': 'Dumbbell_Bench_Press',
+              'name': 'Dumbbell Bench Press',
+              'equipment': 'dumbbell',
+              'reason': 'Vindo do cache',
+              'is_ai': true,
+            },
+          ],
+        },
+        fetchedAt: clock,
+        nextAvailableAt: clock.add(const Duration(days: 7)),
+      );
+
+      final result = await repository.getSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userId,
+      );
+
+      expect(result, hasLength(1));
+      expect(result.first.id, 'cached-fallback-id');
+      expect(result.first.name, 'Supino Reto com Halteres');
+      expect(result.first.reason, 'Vindo do cache');
+
+      // Garante que o datasource remoto da IA NUNCA foi chamado
+      verifyNever(() => datasource.getAiSubstitutes(any()));
+      verify(() => datasource.getCatalogSubstitutes(canonicalUuid)).called(1);
+    });
+
+    test('cache é isolado por usuário autenticado (dois usuários distintos) (Item 2)', () async {
+      const userA = 'user-alpha';
+      const userB = 'user-beta';
+
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: false))
+          .thenAnswer((_) async => canonicalUuid);
+      when(() => uuidResolver.resolve(canonicalUuid, allowRemote: true))
+          .thenAnswer((_) async => canonicalUuid);
+
+      when(() => datasource.getAiSubstitutes(canonicalUuid)).thenAnswer(
+        (_) async => [
+          const SubstituteSuggestion(
+            id: 'ai-sub-1',
+            externalId: 'Dumbbell_Bench_Press',
+            name: 'Dumbbell Bench Press',
+            equipment: 'dumbbell',
+            imageUrl: null,
+            isAi: true,
+          ),
+        ],
+      );
+
+      // User A consulta e popula o cache de User A
+      final resA = await repository.getAiSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userA,
+      );
+      expect(resA, hasLength(1));
+      verify(() => datasource.getAiSubstitutes(canonicalUuid)).called(1);
+
+      // User B consulta para o MESMO exercício: deve ir à rede porque o cache é isolado
+      final resB = await repository.getAiSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userB,
+      );
+      expect(resB, hasLength(1));
+      verify(() => datasource.getAiSubstitutes(canonicalUuid)).called(1);
+
+      // Consulta de User A novamente: vem do cache de User A sem ir à rede
+      final resA2 = await repository.getAiSubstitutes(
+        exerciseId: canonicalUuid,
+        userId: userA,
+      );
+      expect(resA2, hasLength(1));
+      verifyNoMoreInteractions(datasource);
+    });
   });
 }

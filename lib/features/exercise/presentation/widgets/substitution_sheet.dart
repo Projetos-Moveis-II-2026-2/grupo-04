@@ -2,7 +2,6 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:olimpus/core/constants/exercise_media.dart';
-import 'package:olimpus/features/exercise/data/datasources/substitute_datasource.dart';
 import 'package:olimpus/features/exercise/presentation/providers/substitution_provider.dart';
 import 'package:olimpus/features/exercise/presentation/utils/exercise_labels.dart';
 
@@ -429,9 +428,6 @@ class _SubstitutionSheetBody extends ConsumerWidget {
 
   String _mapErrorMessage(Object error) {
     if (error is SubstituteException) return error.userMessage;
-    if (SubstituteDatasource.isNetworkError(error)) {
-      return 'Sem conexão com a internet. Verifique sua rede e tente novamente.';
-    }
     return 'Não foi possível buscar substituições do catálogo.';
   }
 }

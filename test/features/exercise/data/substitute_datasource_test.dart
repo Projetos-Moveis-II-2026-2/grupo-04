@@ -41,7 +41,7 @@ void main() {
         .thenAnswer((_) => builder);
   }
 
-  test('RPC com resultado: camada 1 usada, sem fallback', () async {
+  test('getCatalogSubstitutes chama find_substitutes na RPC', () async {
     stubRpc([
       {
         'id': 'alt-1',
@@ -51,7 +51,7 @@ void main() {
       },
     ]);
 
-    final result = await datasource.getSubstitutes('ex-1');
+    final result = await datasource.getCatalogSubstitutes('ex-1');
 
     expect(result, hasLength(1));
     expect(result.single.id, 'alt-1');
@@ -60,8 +60,7 @@ void main() {
     verifyNever(() => functions.invoke(any(), body: any(named: 'body')));
   });
 
-  test('RPC vazia: cai no fallback LLM (camada 2)', () async {
-    stubRpc(<dynamic>[]);
+  test('getAiSubstitutes invoca suggest-substitute na Edge Function', () async {
     when(() => functions.invoke('suggest-substitute', body: any(named: 'body')))
         .thenAnswer(
           (_) async => _TestResponse(
@@ -85,7 +84,7 @@ void main() {
           ),
         );
 
-    final result = await datasource.getSubstitutes('ex-1');
+    final result = await datasource.getAiSubstitutes('ex-1');
 
     expect(result, hasLength(2));
     expect(result[0].id, 'fb-1');
@@ -96,8 +95,7 @@ void main() {
     expect(result[1].name, 'Exercicio Desconhecido');
   });
 
-  test('429 do fallback vira SubstituteRateLimited', () async {
-    stubRpc(<dynamic>[]);
+  test('getAiSubstitutes com 429 vira SubstituteRateLimited', () async {
     when(() => functions.invoke('suggest-substitute', body: any(named: 'body')))
         .thenThrow(
           FunctionException(
@@ -107,7 +105,7 @@ void main() {
         );
 
     await expectLater(
-      datasource.getSubstitutes('ex-1'),
+      datasource.getAiSubstitutes('ex-1'),
       throwsA(
         isA<SubstituteRateLimited>().having(
           (e) => e.nextAvailableAt,
