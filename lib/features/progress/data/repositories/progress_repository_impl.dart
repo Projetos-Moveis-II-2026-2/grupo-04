@@ -7,7 +7,6 @@ import 'package:olimpus/core/database/app_database.dart';
 import '../../domain/entities/exercise_load_point.dart';
 import '../../domain/entities/exercise_progress_item.dart';
 import '../../domain/entities/monthly_workout_summary.dart';
-import '../../domain/entities/user_exercise_summary.dart';
 import '../../domain/entities/workout_progress_template.dart';
 import '../../domain/entities/workout_volume_point.dart';
 import '../../domain/repositories/i_progress_repository.dart';
@@ -238,55 +237,6 @@ class ProgressRepositoryImpl implements IProgressRepository {
   }
 
   @override
-  Stream<List<UserExerciseSummary>> watchUserExercisesWithLogs(String userId) {
-    final query =
-        db.select(db.workoutSessions).join([
-          innerJoin(
-            db.exerciseSets,
-            db.exerciseSets.sessionId.equalsExp(db.workoutSessions.id),
-          ),
-          leftOuterJoin(
-            db.exerciseLibraryTable,
-            db.exerciseLibraryTable.id.equalsExp(db.exerciseSets.exerciseId) |
-                db.exerciseLibraryTable.remoteId.equalsExp(
-                  db.exerciseSets.exerciseId,
-                ) |
-                db.exerciseLibraryTable.externalId.equalsExp(
-                  db.exerciseSets.exerciseId,
-                ),
-          ),
-        ])..where(
-          db.workoutSessions.userId.equals(userId) &
-              db.exerciseSets.completed.equals(true) &
-              db.exerciseSets.weightKg.isNotNull() &
-              db.exerciseSets.weightKg.isBiggerThanValue(0.0),
-        );
-
-    return query.watch().map((rows) {
-      final Map<String, UserExerciseSummary> exercisesMap = {};
-
-      for (final row in rows) {
-        final set = row.readTable(db.exerciseSets);
-        final library = row.readTableOrNull(db.exerciseLibraryTable);
-
-        final canonicalId = library?.id ?? set.exerciseId;
-
-        if (!exercisesMap.containsKey(canonicalId)) {
-          final name = library?.name ?? 'Exercício (${set.exerciseId})';
-          exercisesMap[canonicalId] = UserExerciseSummary(
-            exerciseId: canonicalId,
-            name: name,
-          );
-        }
-      }
-
-      final list = exercisesMap.values.toList();
-      list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-      return list;
-    });
-  }
-
-  @override
   Stream<List<ExerciseLoadPoint>> watchExerciseLoadProgression({
     required String userId,
     required String exerciseId,
@@ -310,8 +260,10 @@ class ProgressRepositoryImpl implements IProgressRepository {
           ])
           ..where(
             db.workoutSessions.userId.equals(userId) &
+                db.workoutSessions.completedAt.isNotNull() &
                 db.exerciseSets.completed.equals(true) &
-                db.exerciseSets.weightKg.isNotNull(),
+                db.exerciseSets.weightKg.isNotNull() &
+                db.exerciseSets.weightKg.isBiggerThanValue(0.0),
           )
           ..orderBy([
             OrderingTerm(
@@ -555,7 +507,9 @@ class ProgressRepositoryImpl implements IProgressRepository {
       final demoSessions =
           await (db.select(db.workoutSessions)..where(
                 (t) =>
-                    t.userId.equals(userId) & t.notes.equals(demoNotesMarker),
+                    t.userId.equals(userId) &
+                    (t.notes.equals(demoNotesMarker) |
+                        t.templateId.equals(demoTemplateId)),
               ))
               .get();
 
@@ -570,6 +524,10 @@ class ProgressRepositoryImpl implements IProgressRepository {
           db.workoutSessions,
         )..where((t) => t.id.isIn(sessionIds))).go();
       }
+
+      await (db.delete(
+        db.templateExercises,
+      )..where((t) => t.templateId.equals(demoTemplateId))).go();
 
       await (db.delete(
         db.workoutTemplates,

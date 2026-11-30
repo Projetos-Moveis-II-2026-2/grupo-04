@@ -245,9 +245,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                     path: 'exercise/:id',
                     builder: (context, state) {
                       final id = state.pathParameters['id'] ?? '';
-                      final name =
-                          state.uri.queryParameters['name'] ??
-                          (state.extra as String?);
+                      final name = state.uri.queryParameters['name'];
                       return ExerciseProgressDetailPage(
                         exerciseId: id,
                         initialExerciseName: name,

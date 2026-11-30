@@ -10,7 +10,6 @@ import '../../domain/entities/exercise_load_point.dart';
 import '../../domain/entities/exercise_progress_item.dart';
 import '../../domain/entities/monthly_workout_summary.dart';
 import '../../domain/entities/streak.dart';
-import '../../domain/entities/user_exercise_summary.dart';
 import '../../domain/entities/workout_progress_template.dart';
 import '../../domain/entities/workout_volume_point.dart';
 import '../../domain/repositories/i_progress_repository.dart';
@@ -174,6 +173,22 @@ final selectedMuscleGroupFilterProvider =
       SelectedMuscleGroupFilterNotifier.new,
     );
 
+/// Filtro efetivo de grupo muscular.
+///
+/// Retorna o grupo selecionado pelo usuário se ainda estiver presente em [availableMuscleGroupsForWorkoutProvider].
+/// Se o grupo deixar de existir na lista atual (ex.: após exclusão de ficha ou mudança de contexto sem chamar `select()`),
+/// faz fallback para `null` ("Todos").
+final effectiveMuscleGroupFilterProvider = Provider<String?>((ref) {
+  final selected = ref.watch(selectedMuscleGroupFilterProvider);
+  if (selected == null || selected == 'Todos') return null;
+
+  final available = ref.watch(availableMuscleGroupsForWorkoutProvider);
+  if (!available.contains(selected)) {
+    return null;
+  }
+  return selected;
+});
+
 /// Notifier do texto de busca por nome (ativo em "Todos").
 class ExerciseSearchQueryNotifier extends Notifier<String> {
   @override
@@ -199,7 +214,7 @@ final filteredExercisesProgressProvider =
       final exercisesAsync = ref.watch(
         exercisesProgressForSelectedWorkoutProvider,
       );
-      final selectedMuscle = ref.watch(selectedMuscleGroupFilterProvider);
+      final selectedMuscle = ref.watch(effectiveMuscleGroupFilterProvider);
       final searchQuery = ref
           .watch(exerciseSearchQueryProvider)
           .trim()
@@ -278,19 +293,8 @@ final exerciseNameProvider = FutureProvider.family<String, String>((
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Providers de Compatibilidade e Globais
+// Providers Globais
 // ─────────────────────────────────────────────────────────────────────────────
-
-/// Stream reativo com a lista de exercícios que possuem séries registradas pelo usuário.
-/// Mantido para compatibilidade com testes existentes.
-final userExercisesWithProgressProvider =
-    StreamProvider<List<UserExerciseSummary>>((ref) {
-      final user = ref.watch(currentUserProvider);
-      if (user == null) return Stream.value(const []);
-
-      final repo = ref.watch(progressRepositoryProvider);
-      return repo.watchUserExercisesWithLogs(user.id);
-    });
 
 /// Stream reativo que indica se o usuário possui dados gerados pelo seeder de demonstração.
 final hasDemoDataProgressionProvider = StreamProvider<bool>((ref) {

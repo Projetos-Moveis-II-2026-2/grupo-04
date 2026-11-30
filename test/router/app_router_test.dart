@@ -35,7 +35,10 @@ Widget createTestApp({
       authRepositoryProvider.overrideWithValue(mockAuthRepo),
       authStateProvider.overrideWith((ref) => authController.stream),
       onboardingStatusProvider.overrideWith((ref) async => onboardingCompleted),
-      userExercisesWithProgressProvider.overrideWith(
+      templatesWithCompletedSessionsProvider.overrideWith(
+        (ref) => Stream.value(const []),
+      ),
+      exercisesProgressForSelectedWorkoutProvider.overrideWith(
         (ref) => Stream.value(const []),
       ),
       hasDemoDataProgressionProvider.overrideWith((ref) => Stream.value(false)),
@@ -376,7 +379,10 @@ void main() {
         sharedPreferencesProvider.overrideWithValue(prefs),
         authRepositoryProvider.overrideWithValue(mockAuthRepo),
         onboardingStatusProvider.overrideWith((ref) async => true),
-        userExercisesWithProgressProvider.overrideWith(
+        templatesWithCompletedSessionsProvider.overrideWith(
+          (ref) => Stream.value(const []),
+        ),
+        exercisesProgressForSelectedWorkoutProvider.overrideWith(
           (ref) => Stream.value(const []),
         ),
         hasDemoDataProgressionProvider.overrideWith(

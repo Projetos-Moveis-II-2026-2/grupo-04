@@ -27,7 +27,6 @@ class ProgressPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(currentUserProvider);
-    final legacyExercisesAsync = ref.watch(userExercisesWithProgressProvider);
     final templatesAsync = ref.watch(templatesWithCompletedSessionsProvider);
     final rawExercisesAsync = ref.watch(
       exercisesProgressForSelectedWorkoutProvider,
@@ -35,31 +34,33 @@ class ProgressPage extends ConsumerWidget {
     final hasDemoAsync = ref.watch(hasDemoDataProgressionProvider);
     final hasDemoData = hasDemoAsync.value ?? false;
 
-    // Se a consulta legada/mockada emitir vazia, exibe o estado vazio imediatamente
-    if (legacyExercisesAsync.hasValue && legacyExercisesAsync.value!.isEmpty) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Evolução')),
-        body: _EmptyProgressView(
-          onSeedDemo: kDebugMode && user != null
-              ? () async {
-                  await ref
-                      .read(progressRepositoryProvider)
-                      .seedDemoData(user.id);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Dados de demonstração gerados com sucesso!',
-                        ),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                  }
-                }
-              : null,
-        ),
-      );
-    }
+    final VoidCallback? onSeedDemo = kDebugMode && user != null
+        ? () async {
+            await ref.read(progressRepositoryProvider).seedDemoData(user.id);
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Dados de demonstração gerados com sucesso!'),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            }
+          }
+        : null;
+
+    final VoidCallback? onClearDemo = kDebugMode && user != null
+        ? () async {
+            await ref.read(progressRepositoryProvider).clearDemoData(user.id);
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Dados de demonstração removidos.'),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            }
+          }
+        : null;
 
     return Scaffold(
       appBar: AppBar(
@@ -69,28 +70,11 @@ class ProgressPage extends ConsumerWidget {
             PopupMenuButton<String>(
               icon: const Icon(Icons.more_vert_rounded),
               tooltip: 'Opções de demonstração (debug)',
-              onSelected: (value) async {
-                final repo = ref.read(progressRepositoryProvider);
-                final scaffoldMessenger = ScaffoldMessenger.of(context);
-
+              onSelected: (value) {
                 if (value == 'seed') {
-                  await repo.seedDemoData(user.id);
-                  scaffoldMessenger.showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Dados de demonstração gerados com sucesso!',
-                      ),
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
+                  onSeedDemo?.call();
                 } else if (value == 'clear') {
-                  await repo.clearDemoData(user.id);
-                  scaffoldMessenger.showSnackBar(
-                    const SnackBar(
-                      content: Text('Dados de demonstração removidos.'),
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
+                  onClearDemo?.call();
                 }
               },
               itemBuilder: (context) => [
@@ -154,45 +138,13 @@ class ProgressPage extends ConsumerWidget {
               if (templates.isEmpty &&
                   rawExercises.isEmpty &&
                   selectedWorkoutFilter == null) {
-                return _EmptyProgressView(
-                  onSeedDemo: kDebugMode && user != null
-                      ? () async {
-                          await ref
-                              .read(progressRepositoryProvider)
-                              .seedDemoData(user.id);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Dados de demonstração gerados com sucesso!',
-                                ),
-                                behavior: SnackBarBehavior.floating,
-                              ),
-                            );
-                          }
-                        }
-                      : null,
-                );
+                return _EmptyProgressView(onSeedDemo: onSeedDemo);
               }
 
               return _ProgressDataView(
                 templates: templates,
                 hasDemoData: hasDemoData,
-                onClearDemo: kDebugMode && user != null
-                    ? () async {
-                        await ref
-                            .read(progressRepositoryProvider)
-                            .clearDemoData(user.id);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Dados de demonstração removidos.'),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        }
-                      }
-                    : null,
+                onClearDemo: onClearDemo,
               );
             },
           );
@@ -302,7 +254,7 @@ class _ProgressDataView extends ConsumerWidget {
     final availableMuscleGroups = ref.watch(
       availableMuscleGroupsForWorkoutProvider,
     );
-    final selectedMuscleGroup = ref.watch(selectedMuscleGroupFilterProvider);
+    final selectedMuscleGroup = ref.watch(effectiveMuscleGroupFilterProvider);
     final searchQuery = ref.watch(exerciseSearchQueryProvider);
     final filteredExercisesAsync = ref.watch(filteredExercisesProgressProvider);
 

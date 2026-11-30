@@ -1,7 +1,6 @@
 import '../entities/exercise_load_point.dart';
 import '../entities/exercise_progress_item.dart';
 import '../entities/monthly_workout_summary.dart';
-import '../entities/user_exercise_summary.dart';
 import '../entities/workout_progress_template.dart';
 import '../entities/workout_volume_point.dart';
 
@@ -30,10 +29,6 @@ abstract interface class IProgressRepository {
     required String userId,
     String? templateId,
   });
-
-  /// Observa a lista de exercícios que possuem séries registradas pelo usuário.
-  /// Mapeia o ID do exercício para seu nome na biblioteca local (exercise_library).
-  Stream<List<UserExerciseSummary>> watchUserExercisesWithLogs(String userId);
 
   /// Observa a série temporal de carga máxima por sessão de um exercício específico,
   /// ordenada cronologicamente por `WorkoutSession.startedAt`.

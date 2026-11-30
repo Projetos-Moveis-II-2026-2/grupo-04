@@ -7,7 +7,6 @@ import 'package:olimpus/features/progress/domain/entities/exercise_load_point.da
 import 'package:olimpus/features/progress/domain/entities/exercise_progress_item.dart';
 import 'package:olimpus/features/progress/domain/entities/monthly_workout_summary.dart';
 import 'package:olimpus/features/progress/domain/entities/streak.dart';
-import 'package:olimpus/features/progress/domain/entities/user_exercise_summary.dart';
 import 'package:olimpus/features/progress/domain/entities/workout_progress_template.dart';
 import 'package:olimpus/features/progress/domain/entities/workout_volume_point.dart';
 import 'package:olimpus/features/progress/domain/repositories/i_progress_repository.dart';
@@ -50,10 +49,6 @@ class _FakeProgressRepository implements IProgressRepository {
     lastWaterGoalMl = dailyGoalMl;
     return Stream.value(waterGoalDays);
   }
-
-  @override
-  Stream<List<UserExerciseSummary>> watchUserExercisesWithLogs(String userId) =>
-      Stream.value(const []);
 
   @override
   Stream<List<ExerciseLoadPoint>> watchExerciseLoadProgression({

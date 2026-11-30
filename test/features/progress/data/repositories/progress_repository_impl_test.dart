@@ -53,78 +53,6 @@ void main() {
           );
     });
 
-    test('watchUserExercisesWithLogs lista exercícios com logs e mapeia nomes da biblioteca', () async {
-      final now = DateTime(2026, 9, 10, 10, 0);
-
-      // Sessão do User A com Supino
-      await db
-          .into(db.workoutSessions)
-          .insert(
-            WorkoutSessionsCompanion.insert(
-              id: 'session-1',
-              userId: userA,
-              startedAt: now,
-              updatedAt: now,
-            ),
-          );
-
-      await db
-          .into(db.exerciseSets)
-          .insert(
-            ExerciseSetsCompanion.insert(
-              id: 'set-1',
-              sessionId: 'session-1',
-              exerciseId: exBench,
-              setNumber: 1,
-              weightKg: const Value(60.0),
-              completed: const Value(true),
-              createdAt: now,
-              updatedAt: now,
-            ),
-          );
-
-      // Sessão do User B com Agachamento (não deve aparecer para User A)
-      await db
-          .into(db.workoutSessions)
-          .insert(
-            WorkoutSessionsCompanion.insert(
-              id: 'session-2',
-              userId: userB,
-              startedAt: now,
-              updatedAt: now,
-            ),
-          );
-
-      await db
-          .into(db.exerciseSets)
-          .insert(
-            ExerciseSetsCompanion.insert(
-              id: 'set-2',
-              sessionId: 'session-2',
-              exerciseId: exSquat,
-              setNumber: 1,
-              weightKg: const Value(100.0),
-              completed: const Value(true),
-              createdAt: now,
-              updatedAt: now,
-            ),
-          );
-
-      final listUserA = await repository
-          .watchUserExercisesWithLogs(userA)
-          .first;
-      expect(listUserA.length, 1);
-      expect(listUserA.first.exerciseId, exBench);
-      expect(listUserA.first.name, 'Supino Reto com Barra');
-
-      final listUserB = await repository
-          .watchUserExercisesWithLogs(userB)
-          .first;
-      expect(listUserB.length, 1);
-      expect(listUserB.first.exerciseId, exSquat);
-      expect(listUserB.first.name, 'Agachamento Livre');
-    });
-
     test('watchExerciseLoadProgression calcula carga máxima correta com 2+ sessões e ignora completed=false', () async {
       final date1 = DateTime(2026, 9, 1, 10, 0);
       final date2 = DateTime(2026, 9, 5, 10, 0);
@@ -141,6 +69,7 @@ void main() {
               id: 'sess-1',
               userId: userA,
               startedAt: date1,
+              completedAt: Value(date1),
               updatedAt: date1,
             ),
           );
@@ -197,6 +126,7 @@ void main() {
               id: 'sess-2',
               userId: userA,
               startedAt: date2,
+              completedAt: Value(date2),
               updatedAt: date2,
             ),
           );
@@ -237,6 +167,7 @@ void main() {
               id: 'sess-3',
               userId: userB,
               startedAt: date3,
+              completedAt: Value(date3),
               updatedAt: date3,
             ),
           );
@@ -283,6 +214,7 @@ void main() {
                 id: 'sess-later',
                 userId: userA,
                 startedAt: laterDate,
+                completedAt: Value(laterDate),
                 updatedAt: laterDate,
               ),
             );
@@ -309,6 +241,7 @@ void main() {
                 id: 'sess-earlier',
                 userId: userA,
                 startedAt: earlierDate,
+                completedAt: Value(earlierDate),
                 updatedAt: earlierDate,
               ),
             );
@@ -352,6 +285,7 @@ void main() {
               id: 'sess-remote',
               userId: userA,
               startedAt: date,
+              completedAt: Value(date),
               updatedAt: date,
             ),
           );
@@ -381,14 +315,106 @@ void main() {
       expect(points.first.maxWeightKg, 72.0);
     });
 
-    test('seedDemoData insere 4 sessões progressivas e clearDemoData remove os dados de teste', () async {
+    test('watchExerciseLoadProgression ignora sessões em andamento (completedAt == null)', () async {
+      final date1 = DateTime(2026, 9, 1, 10, 0);
+      final date2 = DateTime(2026, 9, 5, 10, 0);
+
+      // Sessão 1: concluída (completedAt != null) com carga 50.0
+      await db
+          .into(db.workoutSessions)
+          .insert(
+            WorkoutSessionsCompanion.insert(
+              id: 'sess-completed',
+              userId: userA,
+              startedAt: date1,
+              completedAt: Value(date1.add(const Duration(hours: 1))),
+              updatedAt: date1,
+            ),
+          );
+      await db
+          .into(db.exerciseSets)
+          .insert(
+            ExerciseSetsCompanion.insert(
+              id: 'set-completed',
+              sessionId: 'sess-completed',
+              exerciseId: exBench,
+              setNumber: 1,
+              weightKg: const Value(50.0),
+              completed: const Value(true),
+              createdAt: date1,
+              updatedAt: date1,
+            ),
+          );
+
+      // Sessão 2: em andamento (completedAt == null) com carga 70.0
+      await db
+          .into(db.workoutSessions)
+          .insert(
+            WorkoutSessionsCompanion.insert(
+              id: 'sess-in-progress',
+              userId: userA,
+              startedAt: date2,
+              completedAt: const Value(null),
+              updatedAt: date2,
+            ),
+          );
+      await db
+          .into(db.exerciseSets)
+          .insert(
+            ExerciseSetsCompanion.insert(
+              id: 'set-in-progress',
+              sessionId: 'sess-in-progress',
+              exerciseId: exBench,
+              setNumber: 1,
+              weightKg: const Value(70.0),
+              completed: const Value(true),
+              createdAt: date2,
+              updatedAt: date2,
+            ),
+          );
+
+      final points = await repository
+          .watchExerciseLoadProgression(userId: userA, exerciseId: exBench)
+          .first;
+
+      // Deve conter apenas a sessão concluída, ignorando a sessão em andamento
+      expect(points.length, 1);
+      expect(points.first.sessionId, 'sess-completed');
+      expect(points.first.maxWeightKg, 50.0);
+    });
+
+    test('seedDemoData insere 4 sessões progressivas e clearDemoData remove ficha demo e seus dados', () async {
       await repository.seedDemoData(userA);
 
       final hasDemo = await repository.watchHasDemoData(userA).first;
       expect(hasDemo, isTrue);
 
+      final templates = await repository
+          .watchTemplatesWithCompletedSessions(userA)
+          .first;
+      expect(
+        templates.any((t) => t.id == ProgressRepositoryImpl.demoTemplateId),
+        isTrue,
+      );
+
+      // Simula eventual inserção de templateExercise associado à ficha demo
+      await db
+          .into(db.templateExercises)
+          .insert(
+            TemplateExercisesCompanion.insert(
+              id: 'demo-template-ex-1',
+              templateId: ProgressRepositoryImpl.demoTemplateId,
+              exerciseId: exBench,
+              sortOrder: const Value(0),
+              targetSets: const Value(3),
+              targetReps: const Value(10),
+              synced: const Value(false),
+              updatedAt: DateTime.now(),
+            ),
+          );
+
       final exercises = await repository
-          .watchUserExercisesWithLogs(userA)
+          .watchExercisesProgress(userId: userA, templateId: null)
           .first;
       expect(exercises.isNotEmpty, isTrue);
 
@@ -417,10 +443,38 @@ void main() {
       final hasDemoAfter = await repository.watchHasDemoData(userA).first;
       expect(hasDemoAfter, isFalse);
 
+      final templatesAfter = await repository
+          .watchTemplatesWithCompletedSessions(userA)
+          .first;
+      expect(templatesAfter, isEmpty);
+
       final exercisesAfter = await repository
-          .watchUserExercisesWithLogs(userA)
+          .watchExercisesProgress(userId: userA, templateId: null)
           .first;
       expect(exercisesAfter, isEmpty);
+
+      // Verifica no banco Drift que ficha, templateExercises e sessões demo foram excluídos
+      final templateInDb =
+          await (db.select(db.workoutTemplates)..where(
+                (t) => t.id.equals(ProgressRepositoryImpl.demoTemplateId),
+              ))
+              .getSingleOrNull();
+      expect(templateInDb, isNull);
+
+      final templateExercisesInDb =
+          await (db.select(db.templateExercises)..where(
+                (t) =>
+                    t.templateId.equals(ProgressRepositoryImpl.demoTemplateId),
+              ))
+              .get();
+      expect(templateExercisesInDb, isEmpty);
+
+      final demoSessionsInDb =
+          await (db.select(db.workoutSessions)..where(
+                (t) => t.notes.equals(ProgressRepositoryImpl.demoNotesMarker),
+              ))
+              .get();
+      expect(demoSessionsInDb, isEmpty);
     });
 
     group('Novas consultas da Issue #133', () {

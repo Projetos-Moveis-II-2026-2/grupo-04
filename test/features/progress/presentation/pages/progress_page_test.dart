@@ -491,6 +491,77 @@ void main() {
       },
     );
 
+    testWidgets(
+      'volta efetivamente o filtro e seleção para Todos quando o grupo muscular selecionado deixar de existir na lista',
+      (tester) async {
+        final exercisesController =
+            StreamController<List<ExerciseProgressItem>>.broadcast();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              ...calendarAndStreakOverrides,
+              templatesWithCompletedSessionsProvider.overrideWith(
+                (ref) => Stream.value(mockTemplates),
+              ),
+              selectedTemplateVolumeProgressionProvider.overrideWith(
+                (ref) => Stream.value(mockVolumePoints),
+              ),
+              exercisesProgressForSelectedWorkoutProvider.overrideWith(
+                (ref) => exercisesController.stream,
+              ),
+            ],
+            child: const MaterialApp(home: ProgressPage()),
+          ),
+        );
+
+        // 1. Emite exercícios com Peito e Tríceps
+        exercisesController.add(mockExercisesTemplateA);
+        await tester.pumpAndSettle();
+
+        // Clica no chip "Peito"
+        await tester.ensureVisible(find.byKey(const Key('muscle_chip_Peito')));
+        await tester.tap(find.byKey(const Key('muscle_chip_Peito')));
+        await tester.pumpAndSettle();
+
+        // O chip Peito está selecionado
+        final peitoChip = tester.widget<FilterChip>(
+          find.byKey(const Key('muscle_chip_Peito')),
+        );
+        expect(peitoChip.selected, isTrue);
+
+        // 2. A lista de exercícios muda reativamente para exercícios de Pernas
+        final pernasExercises = [
+          ExerciseProgressItem(
+            exerciseId: 'ex-squat',
+            name: 'Agachamento Livre',
+            primaryMuscles: const ['quadriceps'],
+            lastWeightKg: 100.0,
+            previousWeightKg: 90.0,
+            variation: WeightVariationType.up,
+            lastSessionDate: DateTime(2026, 10, 11),
+          ),
+        ];
+
+        exercisesController.add(pernasExercises);
+        await tester.pumpAndSettle();
+
+        // O chip "Peito" não existe mais
+        expect(find.byKey(const Key('muscle_chip_Peito')), findsNothing);
+
+        // O chip "Todos" está selecionado
+        final allChip = tester.widget<FilterChip>(
+          find.byKey(const Key('muscle_chip_all')),
+        );
+        expect(allChip.selected, isTrue);
+
+        // E o exercício da nova lista está visível (a lista NÃO ficou vazia)
+        expect(find.text('Agachamento Livre'), findsOneWidget);
+
+        await exercisesController.close();
+      },
+    );
+
     testWidgets('renderiza sem overflow em tema escuro', (tester) async {
       await tester.pumpWidget(
         ProviderScope(
