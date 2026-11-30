@@ -129,6 +129,50 @@ class _FreeWorkoutState extends ConsumerState<_FreeWorkout> {
 
   Future<void> _finishWorkout() async {
     if (_saving) return;
+    final total = ref.read(_completedSetsProvider(widget.userId)).value ?? 0;
+    if (total == 0) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Treino sem séries'),
+          content: const Text(
+            'É necessário concluir ao menos uma série para salvar o treino.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Continuar treino'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Descartar treino'),
+            ),
+          ],
+        ),
+      );
+      if (discard != true || !mounted) return;
+
+      setState(() => _saving = true);
+      try {
+        await ref
+            .read(_freeWorkoutRepositoryProvider)
+            .discardWorkout(widget.userId);
+        if (!mounted) return;
+        _stopTimer();
+        context.showSuccessSnackBar('Treino descartado');
+      } catch (error) {
+        if (mounted) {
+          context.showErrorSnackBar(
+            error,
+            customMessage: 'Erro ao descartar o treino.',
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+      return;
+    }
+
     setState(() => _saving = true);
     try {
       await ref
@@ -292,11 +336,10 @@ class _FreeWorkoutState extends ConsumerState<_FreeWorkout> {
             );
           },
         ),
-        if ((count.value ?? 0) > 0)
-          TextButton(
-            onPressed: _saving ? null : _finishWorkout,
-            child: const Text('Concluir treino'),
-          ),
+        TextButton(
+          onPressed: _saving ? null : _finishWorkout,
+          child: const Text('Concluir treino'),
+        ),
       ],
     );
   }
