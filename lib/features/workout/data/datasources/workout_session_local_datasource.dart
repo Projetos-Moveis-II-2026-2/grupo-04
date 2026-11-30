@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart';
 import 'package:olimpus/core/database/app_database.dart';
 import 'package:olimpus/core/utils/uuid_v4.dart';
+import 'package:olimpus/features/workout/domain/entities/empty_workout_exception.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_session_entity.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_template_entity.dart';
 import 'package:olimpus/features/workout/domain/usecases/compute_volume.dart';
@@ -260,16 +261,29 @@ class WorkoutSessionLocalDataSource {
     });
   }
 
+  Future<WorkoutSession?> getSession(String id) => _getSession(id);
+
+  Future<List<ExerciseSet>> getSetsOf(String sessionId) => _setsOf(sessionId);
+
   /// Conclui a sessão: remove séries não concluídas, calcula o volume total
-  /// e grava `completed_at`.
+  /// e grava `completed_at`. Lança [EmptyWorkoutException] se nenhuma série
+  /// foi concluída.
   Future<WorkoutSession> completeSession(String sessionId) {
     return _db.transaction(() async {
+      final done =
+          await (_db.select(_db.exerciseSets)..where(
+                (s) => s.sessionId.equals(sessionId) & s.completed.equals(true),
+              ))
+              .get();
+      if (done.isEmpty) {
+        throw const EmptyWorkoutException();
+      }
+
       await (_db.delete(_db.exerciseSets)..where(
             (s) => s.sessionId.equals(sessionId) & s.completed.equals(false),
           ))
           .go();
 
-      final done = await _setsOf(sessionId);
       final volume = const ComputeVolume().ofSets(done.map(_toSessionSet));
       final now = DateTime.now();
       await (_db.update(
@@ -283,6 +297,18 @@ class WorkoutSessionLocalDataSource {
         ),
       );
       return (await _getSession(sessionId))!;
+    });
+  }
+
+  /// Descarta a sessão e todas as suas séries localmente do Drift.
+  Future<void> discardSession(String sessionId) {
+    return _db.transaction(() async {
+      await (_db.delete(
+        _db.exerciseSets,
+      )..where((s) => s.sessionId.equals(sessionId))).go();
+      await (_db.delete(
+        _db.workoutSessions,
+      )..where((s) => s.id.equals(sessionId))).go();
     });
   }
 

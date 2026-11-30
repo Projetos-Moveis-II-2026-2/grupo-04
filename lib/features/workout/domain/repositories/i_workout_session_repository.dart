@@ -22,8 +22,13 @@ abstract interface class IWorkoutSessionRepository {
   Future<void> addSet({required String sessionId, required String exerciseId});
 
   /// Conclui a sessão: grava `completed_at` e o volume total, descartando
-  /// séries não concluídas.
+  /// séries não concluídas. Lança [EmptyWorkoutException] se nenhuma série
+  /// foi concluída.
   Future<void> completeSession(String sessionId);
+
+  /// Descarta a sessão ativa: remove a sessão e suas séries localmente
+  /// e propaga a remoção para a SyncQueue e backend (sem órfãos).
+  Future<void> discardSession(String sessionId);
 
   /// Substitui um exercício na sessão ativa: as séries concluídas permanecem
   /// vinculadas ao exercício antigo e apenas as séries pendentes são transferidas

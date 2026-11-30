@@ -48,6 +48,12 @@ final completeWorkoutSessionUseCaseProvider = Provider<CompleteWorkoutSession>((
   return CompleteWorkoutSession(ref.watch(workoutSessionRepositoryProvider));
 });
 
+final discardWorkoutSessionUseCaseProvider = Provider<DiscardWorkoutSession>((
+  ref,
+) {
+  return DiscardWorkoutSession(ref.watch(workoutSessionRepositoryProvider));
+});
+
 final substituteWorkoutSessionExerciseUseCaseProvider =
     Provider<SubstituteWorkoutSessionExercise>((ref) {
       return SubstituteWorkoutSessionExercise(
