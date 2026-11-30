@@ -142,13 +142,19 @@ class WorkoutSessionLocalDataSource {
 
     final query =
         (_db.select(
-          _db.workoutSessions,
-        )..where((s) => s.id.equals(sessionId))).join([
-          leftOuterJoin(
-            _db.exerciseSets,
-            _db.exerciseSets.sessionId.equalsExp(_db.workoutSessions.id),
-          ),
-        ]);
+            _db.workoutSessions,
+          )..where((s) => s.id.equals(sessionId))).join([
+            leftOuterJoin(
+              _db.exerciseSets,
+              _db.exerciseSets.sessionId.equalsExp(_db.workoutSessions.id),
+            ),
+          ])
+          ..orderBy([
+            OrderingTerm.asc(_db.exerciseSets.createdAt),
+            OrderingTerm.asc(
+              const CustomExpression<int>('"exercise_sets"."rowid"'),
+            ),
+          ]);
 
     return query.watch().asyncMap((rows) async {
       if (rows.isEmpty) return null;
@@ -251,6 +257,72 @@ class WorkoutSessionLocalDataSource {
         .go();
   }
 
+  /// Substitui [oldExerciseId] por [newExerciseId] na sessão [sessionId]:
+  /// - Séries concluídas permanecem inalteradas com [oldExerciseId].
+  /// - Apenas séries pendentes são transferidas para [newExerciseId].
+  /// - Se não houver séries pendentes, lança [StateError].
+  /// - Cargas das séries movidas vêm da última sessão concluída de [newExerciseId].
+  /// - Numeração consistente a partir de 1 para que a coluna "Anterior" funcione.
+  /// - Limpa da SyncQueue qualquer pendência das séries movidas.
+  Future<void> substituteExercise({
+    required String sessionId,
+    required String oldExerciseId,
+    required String newExerciseId,
+  }) {
+    return _db.transaction(() async {
+      final session = await _getSession(sessionId);
+      if (session == null) {
+        throw StateError('Sessão de treino não encontrada.');
+      }
+
+      final sets =
+          await (_db.select(_db.exerciseSets)
+                ..where(
+                  (s) =>
+                      s.sessionId.equals(sessionId) &
+                      s.exerciseId.equals(oldExerciseId),
+                )
+                ..orderBy([(s) => OrderingTerm.asc(s.setNumber)]))
+              .get();
+
+      final pendingSets = sets.where((s) => !s.completed).toList();
+      if (pendingSets.isEmpty) {
+        throw StateError(
+          'Não há séries pendentes para substituir neste exercício.',
+        );
+      }
+
+      final previous = await previousSets(
+        userId: session.userId,
+        exerciseId: newExerciseId,
+        excludeSessionId: sessionId,
+      );
+
+      final now = DateTime.now();
+      for (var i = 0; i < pendingSets.length; i++) {
+        final oldSet = pendingSets[i];
+        final newSetNumber = i + 1;
+        final ref = _matchSet(previous, newSetNumber);
+
+        await (_db.update(
+          _db.exerciseSets,
+        )..where((s) => s.id.equals(oldSet.id))).write(
+          ExerciseSetsCompanion(
+            exerciseId: Value(newExerciseId),
+            setNumber: Value(newSetNumber),
+            weightKg: Value(ref?.weightKg),
+            reps: Value(ref?.reps ?? oldSet.reps),
+            completed: const Value(false),
+            synced: const Value(false),
+            updatedAt: Value(now),
+          ),
+        );
+
+        await clearPendingSync('exercise_sets', oldSet.id);
+      }
+    });
+  }
+
   Future<WorkoutSession?> _getSession(String id) => (_db.select(
     _db.workoutSessions,
   )..where((s) => s.id.equals(id))).getSingleOrNull();
@@ -294,15 +366,25 @@ class WorkoutSessionLocalDataSource {
     }
 
     final setsByExercise = <String, List<ExerciseSet>>{};
-    for (final s in sets) {
+    final firstAppearanceIndex = <String, int>{};
+    for (var i = 0; i < sets.length; i++) {
+      final s = sets[i];
       setsByExercise.putIfAbsent(s.exerciseId, () => []).add(s);
+      firstAppearanceIndex.putIfAbsent(s.exerciseId, () => i);
     }
     final exerciseIds = setsByExercise.keys.toList()
-      ..sort(
-        (a, b) => (orderByExercise[a] ?? 1 << 20).compareTo(
-          orderByExercise[b] ?? 1 << 20,
-        ),
-      );
+      ..sort((a, b) {
+        final orderA = orderByExercise[a];
+        final orderB = orderByExercise[b];
+        if (orderA != null && orderB != null) {
+          return orderA.compareTo(orderB);
+        }
+        // Se um ou ambos os exercícios não estiverem na ficha original (ex.: exercício substituído),
+        // preserva a posição física relativa da série na sessão baseando-se na ordem de criação/inserção.
+        final idxA = firstAppearanceIndex[a] ?? (1 << 20);
+        final idxB = firstAppearanceIndex[b] ?? (1 << 20);
+        return idxA.compareTo(idxB);
+      });
 
     final library = exerciseIds.isEmpty
         ? const <ExerciseLibrary>[]

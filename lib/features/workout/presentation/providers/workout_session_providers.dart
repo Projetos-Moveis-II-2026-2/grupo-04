@@ -48,6 +48,13 @@ final completeWorkoutSessionUseCaseProvider = Provider<CompleteWorkoutSession>((
   return CompleteWorkoutSession(ref.watch(workoutSessionRepositoryProvider));
 });
 
+final substituteWorkoutSessionExerciseUseCaseProvider =
+    Provider<SubstituteWorkoutSessionExercise>((ref) {
+      return SubstituteWorkoutSessionExercise(
+        ref.watch(workoutSessionRepositoryProvider),
+      );
+    });
+
 // ── Streams ──
 
 /// Sessão em execução, reativa a cada alteração de série.

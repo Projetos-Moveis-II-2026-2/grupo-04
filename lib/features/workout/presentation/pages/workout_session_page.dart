@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:olimpus/core/utils/ui_feedback_extension.dart';
+import 'package:olimpus/features/exercise/presentation/widgets/substitution_sheet.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_session_entity.dart';
 import 'package:olimpus/features/workout/domain/usecases/compute_volume.dart';
 import 'package:olimpus/features/workout/presentation/providers/rest_timer_providers.dart';
@@ -67,6 +68,67 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
       );
     } on Object catch (e) {
       if (mounted) context.showErrorSnackBar(e);
+    }
+  }
+
+  Future<void> _substituteExercise(
+    SessionExercise exercise,
+    WorkoutSessionEntity session,
+  ) async {
+    final pendingSets = exercise.sets.where((s) => !s.completed).toList();
+    if (pendingSets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Não há séries pendentes para substituir neste exercício.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final existingIds = session.exercises.map((e) => e.exerciseId).toSet();
+
+    final selected = await showExerciseSubstitutionSheet(
+      context,
+      ref,
+      exercise.exerciseId,
+      existingExerciseIds: existingIds,
+    );
+
+    if (selected == null || !mounted) return;
+
+    if (existingIds.contains(selected.id) ||
+        (selected.externalId != null &&
+            existingIds.contains(selected.externalId!))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Este exercício já está no treino.')),
+      );
+      return;
+    }
+
+    // Limpa o estado otimista _pending das séries movidas
+    setState(() {
+      for (final s in pendingSets) {
+        _pending.remove(s.id);
+      }
+    });
+
+    try {
+      await ref.read(substituteWorkoutSessionExerciseUseCaseProvider)(
+        sessionId: widget.sessionId,
+        oldExerciseId: exercise.exerciseId,
+        newExerciseId: selected.id,
+      );
+      if (mounted) {
+        context.showSuccessSnackBar(
+          'Exercício substituído por "${selected.name}".',
+        );
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        context.showErrorSnackBar(e);
+      }
     }
   }
 
@@ -231,6 +293,7 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
             current: _current,
             onSetChanged: _updateSet,
             onAddSet: () => _addSet(exercise.exerciseId),
+            onSubstitute: () => _substituteExercise(exercise, session),
           );
         },
       ),
@@ -274,6 +337,7 @@ class _ExerciseCard extends StatelessWidget {
     required this.current,
     required this.onSetChanged,
     required this.onAddSet,
+    this.onSubstitute,
   });
 
   final String userId;
@@ -284,6 +348,7 @@ class _ExerciseCard extends StatelessWidget {
   final SessionSet Function(SessionSet) current;
   final ValueChanged<SessionSet> onSetChanged;
   final VoidCallback onAddSet;
+  final VoidCallback? onSubstitute;
 
   @override
   Widget build(BuildContext context) {
@@ -308,6 +373,13 @@ class _ExerciseCard extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (!readOnly && onSubstitute != null)
+                  IconButton(
+                    icon: const Icon(Icons.swap_horiz),
+                    tooltip: 'Substituir exercício',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onSubstitute,
+                  ),
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: Column(

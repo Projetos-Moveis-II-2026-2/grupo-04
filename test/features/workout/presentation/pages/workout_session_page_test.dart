@@ -65,6 +65,13 @@ class _FakeSessionRepository implements IWorkoutSessionRepository {
   Future<void> completeSession(String sessionId) async => completed = true;
 
   @override
+  Future<void> substituteExercise({
+    required String sessionId,
+    required String oldExerciseId,
+    required String newExerciseId,
+  }) async {}
+
+  @override
   Future<String> startSession({
     required String userId,
     required WorkoutTemplateEntity template,

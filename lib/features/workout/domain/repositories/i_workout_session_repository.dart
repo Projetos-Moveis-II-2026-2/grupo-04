@@ -24,4 +24,14 @@ abstract interface class IWorkoutSessionRepository {
   /// Conclui a sessão: grava `completed_at` e o volume total, descartando
   /// séries não concluídas.
   Future<void> completeSession(String sessionId);
+
+  /// Substitui um exercício na sessão ativa: as séries concluídas permanecem
+  /// vinculadas ao exercício antigo e apenas as séries pendentes são transferidas
+  /// para o novo exercício, com cargas pré-preenchidas da última sessão concluída
+  /// do novo exercício e numeração sequencial a partir de 1.
+  Future<void> substituteExercise({
+    required String sessionId,
+    required String oldExerciseId,
+    required String newExerciseId,
+  });
 }

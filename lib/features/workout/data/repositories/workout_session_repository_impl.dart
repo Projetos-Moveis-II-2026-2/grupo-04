@@ -100,6 +100,19 @@ class WorkoutSessionRepositoryImpl implements IWorkoutSessionRepository {
     unawaited(_tryFlushQueue());
   }
 
+  @override
+  Future<void> substituteExercise({
+    required String sessionId,
+    required String oldExerciseId,
+    required String newExerciseId,
+  }) async {
+    await _localDataSource.substituteExercise(
+      sessionId: sessionId,
+      oldExerciseId: oldExerciseId,
+      newExerciseId: newExerciseId,
+    );
+  }
+
   Future<void> _enqueueSession(WorkoutSession s) {
     return _syncQueueService.enqueue(
       _sessionsTable,
