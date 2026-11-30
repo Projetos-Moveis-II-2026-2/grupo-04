@@ -6,6 +6,7 @@ import 'package:olimpus/features/workout/domain/entities/workout_session_entity.
 import 'package:olimpus/features/workout/domain/usecases/compute_volume.dart';
 import 'package:olimpus/features/workout/presentation/providers/rest_timer_providers.dart';
 import 'package:olimpus/features/workout/presentation/providers/workout_session_providers.dart';
+import 'package:olimpus/features/workout/presentation/widgets/load_suggestion_badge.dart';
 import 'package:olimpus/features/workout/presentation/widgets/rest_timer_bar.dart';
 import 'package:olimpus/features/workout/presentation/widgets/session_set_row.dart';
 
@@ -222,6 +223,7 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
         itemBuilder: (context, index) {
           final exercise = session.exercises[index];
           return _ExerciseCard(
+            userId: session.userId,
             exercise: exercise,
             volumeKg: volume.of(exercise.exerciseId),
             previousVolumeKg: computeVolume.ofSets(exercise.previousSets),
@@ -264,6 +266,7 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
 
 class _ExerciseCard extends StatelessWidget {
   const _ExerciseCard({
+    required this.userId,
     required this.exercise,
     required this.volumeKg,
     required this.previousVolumeKg,
@@ -273,6 +276,7 @@ class _ExerciseCard extends StatelessWidget {
     required this.onAddSet,
   });
 
+  final String userId;
   final SessionExercise exercise;
   final double volumeKg;
   final double previousVolumeKg;
@@ -339,6 +343,13 @@ class _ExerciseCard extends StatelessWidget {
                   : 'Última sessão: ${previous.map((s) => '${formatKg(s.weightKg)}kg×${s.reps ?? '-'}').join(' · ')}',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 8, right: 8),
+              child: LoadSuggestionBadge(
+                userId: userId,
+                exerciseId: exercise.exerciseId,
               ),
             ),
             const SizedBox(height: 8),

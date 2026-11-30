@@ -4,10 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:olimpus/features/workout/domain/entities/load_suggestion_result.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_session_entity.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_template_entity.dart';
+import 'package:olimpus/features/workout/domain/repositories/i_load_suggestion_repository.dart';
 import 'package:olimpus/features/workout/domain/repositories/i_workout_session_repository.dart';
 import 'package:olimpus/features/workout/presentation/pages/workout_session_page.dart';
+import 'package:olimpus/features/workout/presentation/providers/suggestion_provider.dart';
 import 'package:olimpus/features/workout/presentation/providers/workout_session_providers.dart';
 import 'package:olimpus/core/notifications/local_notification_service.dart';
 import 'package:olimpus/core/providers.dart';
@@ -102,6 +105,28 @@ class _FakeNotifications implements LocalNotificationService {
 /// Relógio controlado pelo teste (avança junto com `tester.pump`).
 class _Clock {
   DateTime now = DateTime(2026, 11, 25, 10);
+}
+
+class _SpyLoadSuggestionRepository implements ILoadSuggestionRepository {
+  final calls = <(String, String)>[];
+
+  @override
+  Future<LoadSuggestionResult> getSuggestion({
+    required String userId,
+    required String exerciseId,
+  }) async {
+    calls.add((userId, exerciseId));
+    return LoadSuggestionResult(
+      suggestion: const LoadSuggestion(
+        suggestIncrease: true,
+        recommendation: 'Suba 2,5 kg na próxima série.',
+        nextWeightKg: 62.5,
+        nextReps: 10,
+      ),
+      fetchedAt: DateTime(2026, 11, 25, 10),
+      nextAvailableAt: DateTime(2026, 12, 2, 10),
+    );
+  }
 }
 
 void main() {
@@ -422,4 +447,38 @@ void main() {
     await settings.setSeconds(120);
     expect(prefs.getInt('rest_timer_seconds'), 120);
   });
+
+  testWidgets(
+    'cartão de exercício exibe botão Sugestão da IA e só chama ao tocar',
+    (tester) async {
+      final spy = _SpyLoadSuggestionRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...overrides(),
+            loadSuggestionRepositoryProvider.overrideWithValue(spy),
+          ],
+          child: const MaterialApp(home: WorkoutSessionPage(sessionId: 's1')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sugestão da IA'), findsOneWidget);
+      expect(spy.calls, isEmpty);
+
+      // Interagir com séries não dispara chamada da IA.
+      await tester.tap(find.byKey(const ValueKey('done-a')));
+      await tester.pumpAndSettle();
+      expect(spy.calls, isEmpty);
+
+      // Tocar no botão chama a IA exatamente uma vez com userId e exerciseId.
+      await tester.tap(find.byKey(const ValueKey('ai-suggestion-btn-bench')));
+      await tester.pumpAndSettle();
+
+      expect(spy.calls, [('u1', 'bench')]);
+      expect(find.text('Pode aumentar a carga!'), findsOneWidget);
+      expect(find.text('Suba 2,5 kg na próxima série.'), findsOneWidget);
+    },
+  );
 }
