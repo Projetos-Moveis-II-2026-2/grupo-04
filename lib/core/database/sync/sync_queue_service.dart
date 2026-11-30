@@ -62,13 +62,20 @@ class SyncQueueService {
   }
 
   Future<void> _drain() async {
-    final entries = await (_db.select(
-      _db.syncQueue,
-    )..orderBy([(q) => OrderingTerm.asc(q.id)])).get();
+    while (true) {
+      final entries = await (_db.select(
+        _db.syncQueue,
+      )..orderBy([(q) => OrderingTerm.asc(q.id)])).get();
 
-    for (final entry in entries) {
-      final ok = await _processEntry(entry);
-      if (!ok) break; // falha persistente: aguarda o próximo ciclo
+      if (entries.isEmpty) break;
+
+      var processedAny = false;
+      for (final entry in entries) {
+        final ok = await _processEntry(entry);
+        if (!ok) return; // falha persistente: aguarda o próximo ciclo
+        processedAny = true;
+      }
+      if (!processedAny) break;
     }
   }
 

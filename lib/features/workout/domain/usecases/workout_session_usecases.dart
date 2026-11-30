@@ -56,3 +56,32 @@ class CompleteWorkoutSession {
 
   Future<void> call(String sessionId) => _repository.completeSession(sessionId);
 }
+
+class DiscardWorkoutSession {
+  const DiscardWorkoutSession(this._repository);
+
+  final IWorkoutSessionRepository _repository;
+
+  Future<void> call(String sessionId) => _repository.discardSession(sessionId);
+}
+
+class SubstituteWorkoutSessionExercise {
+  const SubstituteWorkoutSessionExercise(this._repository);
+
+  final IWorkoutSessionRepository _repository;
+
+  Future<void> call({
+    required String sessionId,
+    required String oldExerciseId,
+    required String newExerciseId,
+  }) {
+    if (oldExerciseId == newExerciseId) {
+      throw ArgumentError('O novo exercício deve ser diferente do atual.');
+    }
+    return _repository.substituteExercise(
+      sessionId: sessionId,
+      oldExerciseId: oldExerciseId,
+      newExerciseId: newExerciseId,
+    );
+  }
+}

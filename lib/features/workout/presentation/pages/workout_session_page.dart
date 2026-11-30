@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:olimpus/core/utils/ui_feedback_extension.dart';
+import 'package:olimpus/features/exercise/presentation/widgets/substitution_sheet.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_session_entity.dart';
 import 'package:olimpus/features/workout/domain/usecases/compute_volume.dart';
 import 'package:olimpus/features/workout/presentation/providers/rest_timer_providers.dart';
 import 'package:olimpus/features/workout/presentation/providers/workout_session_providers.dart';
+import 'package:olimpus/features/workout/presentation/widgets/load_suggestion_badge.dart';
 import 'package:olimpus/features/workout/presentation/widgets/rest_timer_bar.dart';
 import 'package:olimpus/features/workout/presentation/widgets/session_set_row.dart';
 
@@ -69,8 +71,118 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
     }
   }
 
+  Future<void> _substituteExercise(
+    SessionExercise exercise,
+    WorkoutSessionEntity session,
+  ) async {
+    final pendingSets = exercise.sets.where((s) => !s.completed).toList();
+    if (pendingSets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Não há séries pendentes para substituir neste exercício.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final existingIds = session.exercises.map((e) => e.exerciseId).toSet();
+
+    final selected = await showExerciseSubstitutionSheet(
+      context,
+      ref,
+      exercise.exerciseId,
+      existingExerciseIds: existingIds,
+    );
+
+    if (selected == null || !mounted) return;
+
+    if (existingIds.contains(selected.id) ||
+        (selected.externalId != null &&
+            existingIds.contains(selected.externalId!))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Este exercício já está no treino.')),
+      );
+      return;
+    }
+
+    // Limpa o estado otimista _pending das séries movidas
+    setState(() {
+      for (final s in pendingSets) {
+        _pending.remove(s.id);
+      }
+    });
+
+    try {
+      await ref.read(substituteWorkoutSessionExerciseUseCaseProvider)(
+        sessionId: widget.sessionId,
+        oldExerciseId: exercise.exerciseId,
+        newExerciseId: selected.id,
+      );
+      if (mounted) {
+        context.showSuccessSnackBar(
+          'Exercício substituído por "${selected.name}".',
+        );
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        context.showErrorSnackBar(e);
+      }
+    }
+  }
+
   Future<void> _finish(WorkoutSessionEntity session) async {
-    final pendingSets = session.totalSets - session.completedSets;
+    final completed = session.exercises.fold<int>(
+      0,
+      (sum, e) => sum + e.sets.where((s) => _current(s).completed).length,
+    );
+
+    if (completed == 0) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Treino sem séries'),
+          content: const Text(
+            'É necessário concluir ao menos uma série para salvar o treino.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Continuar treino'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Descartar treino'),
+            ),
+          ],
+        ),
+      );
+      if (discard != true || !mounted) return;
+
+      setState(() => _finishing = true);
+      try {
+        await ref.read(discardWorkoutSessionUseCaseProvider)(widget.sessionId);
+        if (!mounted) return;
+        ref.read(restTimerProvider.notifier).stop();
+        context.showSuccessSnackBar('Treino descartado');
+        final popped = await Navigator.of(context).maybePop();
+        if (popped || !mounted) return;
+        final router = GoRouter.maybeOf(context);
+        if (router != null) {
+          router.go('/workout');
+        } else {
+          setState(() => _finishing = false);
+        }
+      } on Object catch (e) {
+        if (!mounted) return;
+        setState(() => _finishing = false);
+        context.showErrorSnackBar(e);
+      }
+      return;
+    }
+
+    final pendingSets = session.totalSets - completed;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -222,6 +334,7 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
         itemBuilder: (context, index) {
           final exercise = session.exercises[index];
           return _ExerciseCard(
+            userId: session.userId,
             exercise: exercise,
             volumeKg: volume.of(exercise.exerciseId),
             previousVolumeKg: computeVolume.ofSets(exercise.previousSets),
@@ -229,6 +342,7 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
             current: _current,
             onSetChanged: _updateSet,
             onAddSet: () => _addSet(exercise.exerciseId),
+            onSubstitute: () => _substituteExercise(exercise, session),
           );
         },
       ),
@@ -264,6 +378,7 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
 
 class _ExerciseCard extends StatelessWidget {
   const _ExerciseCard({
+    required this.userId,
     required this.exercise,
     required this.volumeKg,
     required this.previousVolumeKg,
@@ -271,8 +386,10 @@ class _ExerciseCard extends StatelessWidget {
     required this.current,
     required this.onSetChanged,
     required this.onAddSet,
+    this.onSubstitute,
   });
 
+  final String userId;
   final SessionExercise exercise;
   final double volumeKg;
   final double previousVolumeKg;
@@ -280,6 +397,7 @@ class _ExerciseCard extends StatelessWidget {
   final SessionSet Function(SessionSet) current;
   final ValueChanged<SessionSet> onSetChanged;
   final VoidCallback onAddSet;
+  final VoidCallback? onSubstitute;
 
   @override
   Widget build(BuildContext context) {
@@ -304,6 +422,13 @@ class _ExerciseCard extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (!readOnly && onSubstitute != null)
+                  IconButton(
+                    icon: const Icon(Icons.swap_horiz),
+                    tooltip: 'Substituir exercício',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onSubstitute,
+                  ),
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: Column(
@@ -339,6 +464,13 @@ class _ExerciseCard extends StatelessWidget {
                   : 'Última sessão: ${previous.map((s) => '${formatKg(s.weightKg)}kg×${s.reps ?? '-'}').join(' · ')}',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 8, right: 8),
+              child: LoadSuggestionBadge(
+                userId: userId,
+                exerciseId: exercise.exerciseId,
               ),
             ),
             const SizedBox(height: 8),

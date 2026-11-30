@@ -832,4 +832,26 @@ void main() {
       expect(page2Attempts, 2);
     },
   );
+
+  testWidgets(
+    'botão Concluir treino não aparece quando não há séries concluídas',
+    (tester) async {
+      final db = createInMemoryDb();
+      final spyRepo = _SpyExerciseRepository();
+      await pumpApp(
+        tester,
+        child: const FreeWorkoutPage(),
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          currentUserProvider.overrideWithValue(user),
+          exerciseRepositoryProvider.overrideWithValue(spyRepo),
+          actionFeedbackProvider.overrideWith(_FakeActionFeedback.new),
+        ],
+      );
+      await tester.pumpAndSettleBounded();
+
+      expect(find.text('Concluir treino'), findsNothing);
+    },
+  );
 }

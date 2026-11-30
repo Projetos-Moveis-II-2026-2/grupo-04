@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:olimpus/core/utils/uuid_v4.dart';
 import 'package:olimpus/features/auth/presentation/providers/auth_providers.dart';
+import 'package:olimpus/features/exercise/presentation/widgets/substitution_sheet.dart';
 import 'package:olimpus/features/workout/domain/entities/template_exercise_item.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_template_entity.dart';
 import 'package:olimpus/features/workout/presentation/providers/workout_template_providers.dart';
@@ -106,6 +107,46 @@ class _TemplateFormPageState extends ConsumerState<TemplateFormPage> {
       _exercises.removeAt(index);
       _reindexExercises();
     });
+  }
+
+  Future<void> _onSubstituteExercise(int index) async {
+    final currentItem = _exercises[index];
+    final existingIds = _exercises.map((e) => e.exerciseId).toSet();
+
+    final selected = await showExerciseSubstitutionSheet(
+      context,
+      ref,
+      currentItem.exerciseId,
+      existingExerciseIds: existingIds,
+    );
+
+    if (selected == null || !mounted) return;
+
+    if (existingIds.contains(selected.id) ||
+        (selected.externalId != null &&
+            existingIds.contains(selected.externalId!))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Este exercício já está na ficha.')),
+      );
+      return;
+    }
+
+    setState(() {
+      _exercises[index] = _exercises[index].copyWith(
+        exerciseId: selected.id,
+        exerciseName: selected.name,
+        imageUrl: selected.imageUrl,
+        equipment: selected.equipment,
+      );
+    });
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Exercício substituído por "${selected.name}".'),
+        ),
+      );
+    }
   }
 
   void _onUpdateSets(int index, int delta) {
@@ -409,6 +450,11 @@ class _TemplateFormPageState extends ConsumerState<TemplateFormPage> {
                                 ),
                             ],
                           ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.swap_horiz),
+                          tooltip: 'Substituir exercício',
+                          onPressed: () => _onSubstituteExercise(index),
                         ),
                         IconButton(
                           icon: Icon(

@@ -4,10 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:olimpus/features/workout/domain/entities/load_suggestion_result.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_session_entity.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_template_entity.dart';
+import 'package:olimpus/features/workout/domain/repositories/i_load_suggestion_repository.dart';
 import 'package:olimpus/features/workout/domain/repositories/i_workout_session_repository.dart';
 import 'package:olimpus/features/workout/presentation/pages/workout_session_page.dart';
+import 'package:olimpus/features/workout/presentation/providers/suggestion_provider.dart';
 import 'package:olimpus/features/workout/presentation/providers/workout_session_providers.dart';
 import 'package:olimpus/core/notifications/local_notification_service.dart';
 import 'package:olimpus/core/providers.dart';
@@ -22,6 +25,7 @@ class _FakeSessionRepository implements IWorkoutSessionRepository {
   final _controller = StreamController<WorkoutSessionEntity?>.broadcast();
   final updates = <SessionSet>[];
   var completed = false;
+  var discarded = false;
 
   void _emit() => _controller.add(session);
 
@@ -60,6 +64,16 @@ class _FakeSessionRepository implements IWorkoutSessionRepository {
 
   @override
   Future<void> completeSession(String sessionId) async => completed = true;
+
+  @override
+  Future<void> discardSession(String sessionId) async => discarded = true;
+
+  @override
+  Future<void> substituteExercise({
+    required String sessionId,
+    required String oldExerciseId,
+    required String newExerciseId,
+  }) async {}
 
   @override
   Future<String> startSession({
@@ -102,6 +116,28 @@ class _FakeNotifications implements LocalNotificationService {
 /// Relógio controlado pelo teste (avança junto com `tester.pump`).
 class _Clock {
   DateTime now = DateTime(2026, 11, 25, 10);
+}
+
+class _SpyLoadSuggestionRepository implements ILoadSuggestionRepository {
+  final calls = <(String, String)>[];
+
+  @override
+  Future<LoadSuggestionResult> getSuggestion({
+    required String userId,
+    required String exerciseId,
+  }) async {
+    calls.add((userId, exerciseId));
+    return LoadSuggestionResult(
+      suggestion: const LoadSuggestion(
+        suggestIncrease: true,
+        recommendation: 'Suba 2,5 kg na próxima série.',
+        nextWeightKg: 62.5,
+        nextReps: 10,
+      ),
+      fetchedAt: DateTime(2026, 11, 25, 10),
+      nextAvailableAt: DateTime(2026, 12, 2, 10),
+    );
+  }
 }
 
 void main() {
@@ -284,40 +320,116 @@ void main() {
     expect(repo.updates.last.weightKg, 72.5);
   });
 
-  testWidgets('concluir treino pede confirmação e conclui a sessão', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: overrides(),
-        child: MaterialApp(
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const WorkoutSessionPage(sessionId: 's1'),
+  testWidgets(
+    'concluir treino com série concluída pede confirmação e conclui a sessão',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: overrides(),
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const WorkoutSessionPage(sessionId: 's1'),
+                  ),
                 ),
+                child: const Text('abrir'),
               ),
-              child: const Text('abrir'),
             ),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('abrir'));
-    await tester.pumpAndSettle();
+      );
+      await tester.tap(find.text('abrir'));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('finish-session')));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('2 série(s) não concluída(s)'), findsOneWidget);
+      // Conclui uma série para permitir a conclusão do treino
+      await tester.tap(find.byKey(const ValueKey('done-a')));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Concluir'));
-    await tester.pumpAndSettle();
-    expect(repo.completed, isTrue);
-    // Volta para a tela anterior após concluir.
-    expect(find.byType(WorkoutSessionPage), findsNothing);
-    expect(find.text('abrir'), findsOneWidget);
-  });
+      await tester.tap(find.byKey(const ValueKey('finish-session')));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('1 série(s) não concluída(s)'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Concluir'));
+      await tester.pumpAndSettle();
+      expect(repo.completed, isTrue);
+      // Volta para a tela anterior após concluir.
+      expect(find.byType(WorkoutSessionPage), findsNothing);
+      expect(find.text('abrir'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ao tentar concluir sem séries, exibe diálogo de bloqueio e permite continuar treino',
+    (tester) async {
+      await pump(tester);
+
+      await tester.tap(find.byKey(const ValueKey('finish-session')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Treino sem séries'), findsOneWidget);
+      expect(
+        find.text(
+          'É necessário concluir ao menos uma série para salvar o treino.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Continuar treino'), findsOneWidget);
+      expect(find.text('Descartar treino'), findsOneWidget);
+
+      await tester.tap(find.text('Continuar treino'));
+      await tester.pumpAndSettle();
+
+      expect(repo.completed, isFalse);
+      expect(repo.discarded, isFalse);
+      expect(find.text('Treino sem séries'), findsNothing);
+      expect(find.byType(WorkoutSessionPage), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ao tentar concluir sem séries e escolher descartar, descarta sessão e sai da tela',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: overrides(),
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const WorkoutSessionPage(sessionId: 's1'),
+                  ),
+                ),
+                child: const Text('abrir'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('abrir'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('finish-session')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Treino sem séries'), findsOneWidget);
+
+      await tester.tap(find.text('Descartar treino'));
+      await tester.pump();
+      expect(find.text('Treino descartado'), findsOneWidget);
+      await tester.pumpAndSettle();
+
+      expect(repo.discarded, isTrue);
+      expect(repo.completed, isFalse);
+      expect(find.byType(WorkoutSessionPage), findsNothing);
+      expect(find.text('abrir'), findsOneWidget);
+    },
+  );
 
   group('cronômetro de descanso (#41)', () {
     String label(WidgetTester tester) => tester
@@ -422,4 +534,38 @@ void main() {
     await settings.setSeconds(120);
     expect(prefs.getInt('rest_timer_seconds'), 120);
   });
+
+  testWidgets(
+    'cartão de exercício exibe botão Sugestão da IA e só chama ao tocar',
+    (tester) async {
+      final spy = _SpyLoadSuggestionRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...overrides(),
+            loadSuggestionRepositoryProvider.overrideWithValue(spy),
+          ],
+          child: const MaterialApp(home: WorkoutSessionPage(sessionId: 's1')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sugestão da IA'), findsOneWidget);
+      expect(spy.calls, isEmpty);
+
+      // Interagir com séries não dispara chamada da IA.
+      await tester.tap(find.byKey(const ValueKey('done-a')));
+      await tester.pumpAndSettle();
+      expect(spy.calls, isEmpty);
+
+      // Tocar no botão chama a IA exatamente uma vez com userId e exerciseId.
+      await tester.tap(find.byKey(const ValueKey('ai-suggestion-btn-bench')));
+      await tester.pumpAndSettle();
+
+      expect(spy.calls, [('u1', 'bench')]);
+      expect(find.text('Pode aumentar a carga!'), findsOneWidget);
+      expect(find.text('Suba 2,5 kg na próxima série.'), findsOneWidget);
+    },
+  );
 }

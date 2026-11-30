@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../providers/auth_notifier.dart';
 import '../utils/auth_error_mapper.dart';
+import '../widgets/auth_base_layout.dart';
 
 class ConfirmationPendingPage extends ConsumerStatefulWidget {
   const ConfirmationPendingPage({super.key, required this.email});
@@ -71,37 +72,39 @@ class _ConfirmationPendingPageState
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Confirme seu e-mail')),
-      body: Padding(
-        padding: const EdgeInsets.all(24.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Icon(Icons.mark_email_unread, size: 64, color: Colors.green),
-            const SizedBox(height: 24),
-            Text(
-              'Enviamos um link de confirmação para:\n${widget.email}',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 16),
-            ),
-            const SizedBox(height: 32),
-            ElevatedButton(
-              onPressed: _cooldown == 0 ? _resend : null,
-              child: Text(
-                _cooldown == 0
-                    ? 'Reenviar e-mail'
-                    : 'Aguarde $_cooldown s para reenviar',
+    return AuthBaseLayout(
+      title: 'Confirme seu e-mail',
+      illustrationPath: 'assets/illustrations/auth_confirmation.svg',
+      secondaryActions: [
+        TextButton(
+          onPressed: () => context.go('/login'),
+          child: const Text('Já confirmei, fazer login'),
+        ),
+      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Enviamos um link de confirmação para:\n${widget.email}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 16),
+          ),
+          const SizedBox(height: 32),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              minimumSize: const Size.fromHeight(50),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
               ),
             ),
-            const SizedBox(height: 16),
-            TextButton(
-              onPressed: () => context.go('/login'),
-              child: const Text('Já confirmei, fazer login'),
+            onPressed: _cooldown == 0 ? _resend : null,
+            child: Text(
+              _cooldown == 0
+                  ? 'Reenviar e-mail'
+                  : 'Aguarde $_cooldown s para reenviar',
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

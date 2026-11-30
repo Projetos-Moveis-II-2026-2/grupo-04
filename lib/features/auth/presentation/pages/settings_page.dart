@@ -159,6 +159,14 @@ class SettingsPage extends ConsumerWidget {
           const WaterReminderSettingsSection(),
           const Divider(),
           ListTile(
+            leading: const Icon(Icons.info_outline),
+            title: const Text('Créditos'),
+            subtitle: const Text('Ilustrações e atribuições'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/credits'),
+          ),
+          const Divider(),
+          ListTile(
             leading: Icon(
               Icons.delete_forever,
               color: Theme.of(context).colorScheme.error,

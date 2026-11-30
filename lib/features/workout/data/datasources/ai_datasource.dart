@@ -1,28 +1,8 @@
+import 'package:olimpus/features/workout/domain/entities/load_suggestion_result.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Sugestão de carga devolvida pela Edge Function `suggest-load`.
-class LoadSuggestion {
-  const LoadSuggestion({
-    required this.suggestIncrease,
-    required this.recommendation,
-    required this.nextWeightKg,
-    required this.nextReps,
-  });
-
-  factory LoadSuggestion.fromJson(Map<String, dynamic> json) {
-    return LoadSuggestion(
-      suggestIncrease: json['suggest_increase'] as bool? ?? false,
-      recommendation: json['recommendation'] as String? ?? '',
-      nextWeightKg: (json['next_weight_kg'] as num?)?.toDouble(),
-      nextReps: json['next_reps'] as int?,
-    );
-  }
-
-  final bool suggestIncrease;
-  final String recommendation;
-  final double? nextWeightKg;
-  final int? nextReps;
-}
+export 'package:olimpus/features/workout/domain/entities/load_suggestion_result.dart'
+    show LoadSuggestion;
 
 /// Exceção de rate limit (1 chamada por exercício a cada 7 dias).
 class SuggestionRateLimited implements Exception {

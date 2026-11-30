@@ -4,7 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:olimpus/core/ai/ai_providers.dart';
+import 'package:olimpus/core/ai/ai_response_cache.dart';
 import 'package:olimpus/core/database/app_database.dart';
+import 'package:olimpus/core/database/exercise_uuid_resolver.dart';
+import 'package:olimpus/core/database/sync/sync_providers.dart';
 import 'package:olimpus/core/providers.dart';
 import 'package:olimpus/features/exercise/data/datasources/exercise_local_datasource.dart';
 import 'package:olimpus/features/exercise/data/datasources/substitute_datasource.dart';
@@ -13,9 +17,36 @@ import 'package:olimpus/features/exercise/presentation/widgets/substitution_shee
 
 class _MockSubstituteDatasource extends Mock implements SubstituteDatasource {}
 
+class _FakeCache implements IAiResponseCache {
+  @override
+  CachedAiResponse? read({
+    required String namespace,
+    required String userId,
+    required String exerciseId,
+  }) => null;
+
+  @override
+  Future<void> write({
+    required String namespace,
+    required String userId,
+    required String exerciseId,
+    required Map<String, dynamic> data,
+    required DateTime fetchedAt,
+    DateTime? nextAvailableAt,
+  }) async {}
+
+  @override
+  Future<void> remove({
+    required String namespace,
+    required String userId,
+    required String exerciseId,
+  }) async {}
+}
+
 void main() {
   late AppDatabase db;
   late _MockSubstituteDatasource mockDatasource;
+  late _FakeCache fakeCache;
 
   setUp(() async {
     db = AppDatabase(
@@ -25,6 +56,7 @@ void main() {
       ),
     );
     mockDatasource = _MockSubstituteDatasource();
+    fakeCache = _FakeCache();
 
     await ExerciseLocalDataSource(db).insertExercises([
       ExerciseLibraryTableCompanion.insert(
@@ -41,7 +73,7 @@ void main() {
   });
 
   test('substitutesProvider resolve nome em pt-BR via external_id e mantém fallback', () async {
-    when(() => mockDatasource.getSubstitutes('ex-uuid-1')).thenAnswer(
+    when(() => mockDatasource.getCatalogSubstitutes('ex-uuid-1')).thenAnswer(
       (_) async => const [
         SubstituteSuggestion(
           id: 'supabase-uuid-123',
@@ -64,6 +96,10 @@ void main() {
       overrides: [
         appDatabaseProvider.overrideWithValue(db),
         substituteDatasourceProvider.overrideWithValue(mockDatasource),
+        exerciseUuidResolverProvider.overrideWithValue(
+          ExerciseUuidResolver(db),
+        ),
+        aiResponseCacheProvider.overrideWithValue(fakeCache),
       ],
     );
     addTearDown(container.dispose);
@@ -80,7 +116,7 @@ void main() {
   testWidgets(
     'showSubstitutionSheet exibe equipamento e nome traduzidos em pt-BR',
     (tester) async {
-      when(() => mockDatasource.getSubstitutes('ex-uuid-1')).thenAnswer(
+      when(() => mockDatasource.getCatalogSubstitutes('ex-uuid-1')).thenAnswer(
         (_) async => const [
           SubstituteSuggestion(
             id: 'supabase-uuid-123',
@@ -98,6 +134,10 @@ void main() {
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
             substituteDatasourceProvider.overrideWithValue(mockDatasource),
+            exerciseUuidResolverProvider.overrideWithValue(
+              ExerciseUuidResolver(db),
+            ),
+            aiResponseCacheProvider.overrideWithValue(fakeCache),
           ],
           child: MaterialApp(
             home: Consumer(
@@ -124,4 +164,38 @@ void main() {
       expect(find.text('dumbbell'), findsNothing);
     },
   );
+
+  test('SubstituteAiNotifier transiciona para erro com mensagem pt-BR quando IA retorna vazia', () async {
+    const validUuid = '11111111-1111-4111-8111-111111111111';
+    when(() => mockDatasource.getAiSubstitutes(validUuid))
+        .thenAnswer((_) async => const []);
+
+    final container = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        substituteDatasourceProvider.overrideWithValue(mockDatasource),
+        exerciseUuidResolverProvider.overrideWithValue(
+          ExerciseUuidResolver(db),
+        ),
+        aiResponseCacheProvider.overrideWithValue(fakeCache),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final notifier = container.read(substituteAiProvider(validUuid).notifier);
+    expect(
+      container.read(substituteAiProvider(validUuid)),
+      const SubstituteAiIdle(),
+    );
+
+    await notifier.request();
+
+    final state = container.read(substituteAiProvider(validUuid));
+    expect(
+      state,
+      const SubstituteAiError(
+        'Nenhuma sugestão encontrada no catálogo para este exercício.',
+      ),
+    );
+  });
 }

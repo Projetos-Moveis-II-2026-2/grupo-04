@@ -1,16 +1,38 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:olimpus/core/providers.dart';
+import 'package:olimpus/core/database/exercise_uuid_resolver.dart';
 import 'package:olimpus/core/database/sync/initial_sync_service.dart';
 import 'package:olimpus/core/database/sync/sync_queue_service.dart';
 import 'package:olimpus/core/database/sync/sync_remote_gateway.dart';
+import 'package:olimpus/core/providers.dart';
+import 'package:olimpus/features/workout/data/datasources/exercise_catalog_remote_datasource.dart';
 import 'package:olimpus/features/workout/data/datasources/supabase_workout_datasource.dart';
+import 'package:olimpus/features/workout/presentation/providers/workout_template_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+final exerciseCatalogRemoteDataSourceProvider =
+    Provider<IExerciseCatalogRemoteDataSource>((ref) {
+      return SupabaseExerciseCatalogRemoteDataSource(
+        ref.watch(supabaseClientProvider),
+      );
+    });
+
+/// Resolvedor único e reutilizável de ID local/slug -> UUID remoto de exercício.
+final exerciseUuidResolverProvider = Provider<IExerciseUuidResolver>((ref) {
+  return ExerciseUuidResolver(
+    ref.watch(appDatabaseProvider),
+    remoteDataSource: ref.watch(exerciseCatalogRemoteDataSourceProvider),
+  );
+});
+
 final syncRemoteGatewayProvider = Provider<SyncRemoteGateway>((ref) {
-  return SupabaseSyncGateway(ref.watch(supabaseClientProvider));
+  return SupabaseSyncGateway(
+    ref.watch(supabaseClientProvider),
+    exerciseUuidResolver: ref.watch(exerciseUuidResolverProvider),
+  );
 });
 
 final syncQueueServiceProvider = Provider<SyncQueueService>((ref) {
@@ -60,27 +82,50 @@ final initialSyncServiceProvider = FutureProvider<InitialSyncService>((
   );
 });
 
-/// Executa o pull inicial quando existe sessão autenticada (restaurada
-/// no boot) e a cada evento `signedIn`. O provider de auth (#37) também
-/// pode disparar [initialSyncServiceProvider] diretamente.
+/// Executa o pull inicial e sincroniza o catálogo de exercícios quando existe
+/// sessão autenticada (restaurada no boot ou login), sem bloquear a UI, e retenta
+/// a sincronização do catálogo assim que a conectividade de rede voltar.
 final authSyncBindingProvider = Provider<void>((ref) {
   final client = ref.watch(supabaseClientProvider);
 
-  Future<void> pullFor(Session? session) async {
+  Future<void> syncFor(Session? session) async {
     if (session?.user.id == null) return;
-    final service = await ref.read(initialSyncServiceProvider.future);
     try {
+      final service = await ref.read(initialSyncServiceProvider.future);
       await service.pullInitial();
-    } on Object {
-      // Falha de pull é re-tentada no próximo evento de auth; não derruba o app.
+    } on Object catch (e) {
+      debugPrint('Pull inicial falhou: $e');
+    }
+
+    try {
+      await ref.read(workoutTemplateRepositoryProvider).ensureCatalogSynced();
+    } on Object catch (e) {
+      debugPrint('ensureCatalogSynced falhou: $e');
     }
   }
 
-  unawaited(pullFor(client.auth.currentSession));
+  unawaited(syncFor(client.auth.currentSession));
   client.auth.onAuthStateChange.listen((event) {
     final e = event.event;
     if (e == AuthChangeEvent.signedIn || e == AuthChangeEvent.initialSession) {
-      unawaited(pullFor(event.session));
+      unawaited(syncFor(event.session));
+    }
+  });
+
+  ref.listen(connectivityProvider, (_, next) {
+    if (next.value ?? false) {
+      final session = client.auth.currentSession;
+      if (session?.user.id != null) {
+        unawaited(() async {
+          try {
+            await ref
+                .read(workoutTemplateRepositoryProvider)
+                .ensureCatalogSynced();
+          } on Object catch (e) {
+            debugPrint('ensureCatalogSynced ao reconectar falhou: $e');
+          }
+        }());
+      }
     }
   });
 });

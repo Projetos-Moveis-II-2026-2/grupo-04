@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/utils/validators.dart';
 import '../providers/auth_notifier.dart';
 import '../utils/auth_error_mapper.dart';
+import '../widgets/auth_base_layout.dart';
 import '../widgets/auth_text_field.dart';
 
 class ForgotPasswordPage extends ConsumerStatefulWidget {
@@ -51,84 +52,92 @@ class _ForgotPasswordPageState extends ConsumerState<ForgotPasswordPage> {
     final authState = ref.watch(authNotifierProvider);
     final isLoading = authState.isLoading;
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Recuperar Senha')),
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: _emailSent ? _buildSuccessView() : _buildFormView(isLoading),
-        ),
+    if (_emailSent) {
+      return _buildSuccessView();
+    }
+
+    return _buildFormView(isLoading);
+  }
+
+  Widget _buildSuccessView() {
+    return AuthBaseLayout(
+      title: 'Recuperar Senha',
+      illustrationPath: 'assets/illustrations/auth_confirmation.svg',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Se o email estiver cadastrado, você receberá '
+            'um link de recuperação em instantes.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 16),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Verifique também a pasta de spam.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 14,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 32),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              minimumSize: const Size.fromHeight(50),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            onPressed: () => context.go('/login'),
+            child: const Text('Voltar ao Login'),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildSuccessView() {
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(
-          Icons.mark_email_read,
-          size: 64,
-          color: Theme.of(context).colorScheme.primary,
-        ),
-        const SizedBox(height: 24),
-        const Text(
-          'Se o email estiver cadastrado, você receberá '
-          'um link de recuperação em instantes.',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 16),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Verifique também a pasta de spam.',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 14,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 32),
-        ElevatedButton(
+  Widget _buildFormView(bool isLoading) {
+    return AuthBaseLayout(
+      title: 'Recuperar Senha',
+      illustrationPath: 'assets/illustrations/auth_forgot_password.svg',
+      subtitle: 'Digite seu email para receber o link de recuperação de senha.',
+      secondaryActions: [
+        TextButton(
           onPressed: () => context.go('/login'),
-          child: const Text('Voltar ao Login'),
+          child: const Text('Voltar ao login'),
         ),
       ],
-    );
-  }
-
-  Widget _buildFormView(bool isLoading) {
-    return Form(
-      key: _formKey,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Icon(Icons.lock_reset, size: 64),
-          const SizedBox(height: 24),
-          const Text(
-            'Digite seu email para receber o link de recuperação de senha.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 16),
-          ),
-          const SizedBox(height: 24),
-          AuthTextField(
-            controller: _emailController,
-            label: 'Email',
-            keyboardType: TextInputType.emailAddress,
-            validator: Validators.email,
-          ),
-          const SizedBox(height: 24),
-          ElevatedButton(
-            onPressed: isLoading ? null : _submit,
-            child: isLoading
-                ? const SizedBox(
-                    height: 20,
-                    width: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('Enviar Link de Recuperação'),
-          ),
-        ],
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AuthTextField(
+              controller: _emailController,
+              label: 'Email',
+              keyboardType: TextInputType.emailAddress,
+              validator: Validators.email,
+            ),
+            const SizedBox(height: 24),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size.fromHeight(50),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              onPressed: isLoading ? null : _submit,
+              child: isLoading
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Enviar Link de Recuperação'),
+            ),
+          ],
+        ),
       ),
     );
   }

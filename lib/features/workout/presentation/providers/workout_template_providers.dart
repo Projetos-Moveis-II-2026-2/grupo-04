@@ -3,7 +3,6 @@ import 'package:olimpus/core/database/sync/sync_providers.dart';
 import 'package:olimpus/core/providers.dart';
 import 'package:olimpus/features/auth/presentation/providers/auth_providers.dart';
 import 'package:olimpus/features/workout/data/datasources/catalog_revision_store.dart';
-import 'package:olimpus/features/workout/data/datasources/exercise_catalog_remote_datasource.dart';
 import 'package:olimpus/features/workout/data/datasources/workout_template_local_datasource.dart';
 import 'package:olimpus/features/workout/data/repositories/workout_template_repository_impl.dart';
 import 'package:olimpus/features/workout/domain/entities/catalog_exercise.dart';
@@ -14,18 +13,14 @@ import 'package:olimpus/features/workout/domain/usecases/get_workout_template.da
 import 'package:olimpus/features/workout/domain/usecases/save_workout_template.dart';
 import 'package:olimpus/features/workout/domain/usecases/watch_workout_templates.dart';
 
+export 'package:olimpus/core/database/sync/sync_providers.dart'
+    show exerciseCatalogRemoteDataSourceProvider;
+
 // ── Datasources ──
 
 final workoutTemplateLocalDataSourceProvider =
     Provider<WorkoutTemplateLocalDataSource>((ref) {
       return WorkoutTemplateLocalDataSource(ref.watch(appDatabaseProvider));
-    });
-
-final exerciseCatalogRemoteDataSourceProvider =
-    Provider<IExerciseCatalogRemoteDataSource>((ref) {
-      return SupabaseExerciseCatalogRemoteDataSource(
-        ref.watch(supabaseClientProvider),
-      );
     });
 
 /// Guarda a revisão do catálogo remoto já aplicada localmente.
@@ -45,6 +40,7 @@ final workoutTemplateRepositoryProvider = Provider<IWorkoutTemplateRepository>((
     syncQueueService: ref.watch(syncQueueServiceProvider),
     catalogRevisionStore: ref.watch(catalogRevisionStoreProvider),
     catalogRemoteDataSource: ref.watch(exerciseCatalogRemoteDataSourceProvider),
+    exerciseUuidResolver: ref.watch(exerciseUuidResolverProvider),
   );
 });
 
