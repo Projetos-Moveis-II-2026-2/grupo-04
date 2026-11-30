@@ -4,9 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:olimpus/features/auth/domain/entities/app_user.dart';
 import 'package:olimpus/features/auth/presentation/providers/auth_providers.dart';
 import 'package:olimpus/features/progress/domain/entities/exercise_load_point.dart';
+import 'package:olimpus/features/progress/domain/entities/exercise_progress_item.dart';
 import 'package:olimpus/features/progress/domain/entities/monthly_workout_summary.dart';
 import 'package:olimpus/features/progress/domain/entities/streak.dart';
-import 'package:olimpus/features/progress/domain/entities/user_exercise_summary.dart';
+import 'package:olimpus/features/progress/domain/entities/workout_progress_template.dart';
+import 'package:olimpus/features/progress/domain/entities/workout_volume_point.dart';
 import 'package:olimpus/features/progress/domain/repositories/i_progress_repository.dart';
 import 'package:olimpus/features/progress/presentation/providers/progress_providers.dart';
 import 'package:olimpus/features/progress/presentation/widgets/streak_card.dart';
@@ -49,10 +51,6 @@ class _FakeProgressRepository implements IProgressRepository {
   }
 
   @override
-  Stream<List<UserExerciseSummary>> watchUserExercisesWithLogs(String userId) =>
-      Stream.value(const []);
-
-  @override
   Stream<List<ExerciseLoadPoint>> watchExerciseLoadProgression({
     required String userId,
     required String exerciseId,
@@ -66,6 +64,23 @@ class _FakeProgressRepository implements IProgressRepository {
 
   @override
   Stream<bool> watchHasDemoData(String userId) => Stream.value(false);
+
+  @override
+  Stream<List<WorkoutProgressTemplate>> watchTemplatesWithCompletedSessions(
+    String userId,
+  ) => Stream.value(const []);
+
+  @override
+  Stream<List<WorkoutVolumePoint>> watchTemplateVolumeProgression({
+    required String userId,
+    required String templateId,
+  }) => Stream.value(const []);
+
+  @override
+  Stream<List<ExerciseProgressItem>> watchExercisesProgress({
+    required String userId,
+    String? templateId,
+  }) => Stream.value(const []);
 }
 
 class _FakeDailyWaterGoalNotifier extends DailyWaterGoalNotifier {

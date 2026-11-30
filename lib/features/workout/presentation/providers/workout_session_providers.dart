@@ -20,6 +20,7 @@ final workoutSessionRepositoryProvider = Provider<IWorkoutSessionRepository>((
   return WorkoutSessionRepositoryImpl(
     localDataSource: ref.watch(workoutSessionLocalDataSourceProvider),
     syncQueueService: ref.watch(syncQueueServiceProvider),
+    exerciseUuidResolver: ref.watch(exerciseUuidResolverProvider),
   );
 });
 
@@ -46,6 +47,19 @@ final completeWorkoutSessionUseCaseProvider = Provider<CompleteWorkoutSession>((
 ) {
   return CompleteWorkoutSession(ref.watch(workoutSessionRepositoryProvider));
 });
+
+final discardWorkoutSessionUseCaseProvider = Provider<DiscardWorkoutSession>((
+  ref,
+) {
+  return DiscardWorkoutSession(ref.watch(workoutSessionRepositoryProvider));
+});
+
+final substituteWorkoutSessionExerciseUseCaseProvider =
+    Provider<SubstituteWorkoutSessionExercise>((ref) {
+      return SubstituteWorkoutSessionExercise(
+        ref.watch(workoutSessionRepositoryProvider),
+      );
+    });
 
 // ── Streams ──
 

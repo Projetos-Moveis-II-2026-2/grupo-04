@@ -41,7 +41,7 @@ void main() {
         .thenAnswer((_) => builder);
   }
 
-  test('RPC com resultado: camada 1 usada, sem fallback', () async {
+  test('getCatalogSubstitutes chama find_substitutes na RPC', () async {
     stubRpc([
       {
         'id': 'alt-1',
@@ -51,7 +51,7 @@ void main() {
       },
     ]);
 
-    final result = await datasource.getSubstitutes('ex-1');
+    final result = await datasource.getCatalogSubstitutes('ex-1');
 
     expect(result, hasLength(1));
     expect(result.single.id, 'alt-1');
@@ -60,8 +60,7 @@ void main() {
     verifyNever(() => functions.invoke(any(), body: any(named: 'body')));
   });
 
-  test('RPC vazia: cai no fallback LLM (camada 2)', () async {
-    stubRpc(<dynamic>[]);
+  test('getAiSubstitutes invoca suggest-substitute e descarta sugestões sem matched_id', () async {
     when(() => functions.invoke('suggest-substitute', body: any(named: 'body')))
         .thenAnswer(
           (_) async => _TestResponse(
@@ -79,25 +78,27 @@ void main() {
                 {
                   'name': 'Exercicio Desconhecido',
                   'reason': 'sem match no catalogo.',
+                  'matched_id': null,
+                },
+                {
+                  'name': 'Exercicio Vazio',
+                  'reason': 'id vazio.',
+                  'matched_id': '   ',
                 },
               ],
             },
           ),
         );
 
-    final result = await datasource.getSubstitutes('ex-1');
+    final result = await datasource.getAiSubstitutes('ex-1');
 
-    expect(result, hasLength(2));
+    expect(result, hasLength(1));
     expect(result[0].id, 'fb-1');
     expect(result[0].name, 'Flexão de Braço');
     expect(result[0].reason, isNotNull);
-    // item sem match no catálogo não é selecionável (id vazio)
-    expect(result[1].id, isEmpty);
-    expect(result[1].name, 'Exercicio Desconhecido');
   });
 
-  test('429 do fallback vira SubstituteRateLimited', () async {
-    stubRpc(<dynamic>[]);
+  test('getAiSubstitutes com 429 vira SubstituteRateLimited', () async {
     when(() => functions.invoke('suggest-substitute', body: any(named: 'body')))
         .thenThrow(
           FunctionException(
@@ -107,7 +108,7 @@ void main() {
         );
 
     await expectLater(
-      datasource.getSubstitutes('ex-1'),
+      datasource.getAiSubstitutes('ex-1'),
       throwsA(
         isA<SubstituteRateLimited>().having(
           (e) => e.nextAvailableAt,

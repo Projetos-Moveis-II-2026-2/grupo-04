@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:olimpus/core/database/app_database.dart';
 import 'package:olimpus/core/utils/uuid_v4.dart';
@@ -159,6 +161,10 @@ class WorkoutTemplateLocalDataSource {
   }
 
   /// Remove localmente a ficha e seus `template_exercises` em transação.
+  /// Também descarta sessões em andamento da ficha excluída (enfileirando
+  /// delete na SyncQueue se já sincronizadas), zera `template_id` das sessões
+  /// concluídas preservando seu histórico, limpa pendências da ficha e
+  /// ajusta upserts pendentes de `workout_sessions` na SyncQueue para `template_id = null`.
   /// Retorna os IDs dos `template_exercises` que pertenciam à ficha.
   Future<List<String>> deleteTemplate(String templateId) {
     return _db.transaction(() async {
@@ -171,11 +177,81 @@ class WorkoutTemplateLocalDataSource {
         _db.templateExercises,
       )..where((e) => e.templateId.equals(templateId))).go();
 
+      // Busca todas as sessões vinculadas à ficha excluída
+      final sessions = await (_db.select(
+        _db.workoutSessions,
+      )..where((s) => s.templateId.equals(templateId))).get();
+
+      final inProgressSessions = sessions
+          .where((s) => s.completedAt == null)
+          .toList(growable: false);
+      final completedSessions = sessions
+          .where((s) => s.completedAt != null)
+          .toList(growable: false);
+
+      // 1. Descarta sessões em andamento da ficha excluída (sem confundi-las com treino livre)
+      for (final inProgress in inProgressSessions) {
+        final sets = await (_db.select(
+          _db.exerciseSets,
+        )..where((s) => s.sessionId.equals(inProgress.id))).get();
+        final setIds = sets.map((s) => s.id).toList(growable: false);
+
+        // Limpa da SyncQueue qualquer operação pendente para a sessão e suas séries
+        await (_db.delete(_db.syncQueue)..where(
+              (q) =>
+                  q.targetTable.equals('workout_sessions') &
+                  q.recordId.equals(inProgress.id),
+            ))
+            .go();
+        if (setIds.isNotEmpty) {
+          await (_db.delete(_db.syncQueue)..where(
+                (q) =>
+                    q.targetTable.equals('exercise_sets') &
+                    q.recordId.isIn(setIds),
+              ))
+              .go();
+        }
+
+        // Sempre enfileira o delete da sessão na SyncQueue, sem depender de flag
+        // (a sessão pode ter subido e depois sido marcada synced=false por edição local).
+        // O delete remoto é idempotente e exercise_sets.session_id tem ON DELETE CASCADE,
+        // garantindo que nenhuma linha órfã permaneça no backend.
+        await _db
+            .into(_db.syncQueue)
+            .insert(
+              SyncQueueCompanion.insert(
+                targetTable: 'workout_sessions',
+                recordId: inProgress.id,
+                operation: 'delete',
+                payload: jsonEncode(<String, dynamic>{'id': inProgress.id}),
+                createdAt: DateTime.now(),
+              ),
+            );
+
+        // Remove do banco local séries e sessão
+        if (setIds.isNotEmpty) {
+          await (_db.delete(
+            _db.exerciseSets,
+          )..where((s) => s.sessionId.equals(inProgress.id))).go();
+        }
+        await (_db.delete(
+          _db.workoutSessions,
+        )..where((s) => s.id.equals(inProgress.id))).go();
+      }
+
+      // 2. Preserva sessões concluídas zerando template_id na mesma transação
+      if (completedSessions.isNotEmpty) {
+        await (_db.update(_db.workoutSessions)
+              ..where((s) => s.templateId.equals(templateId)))
+            .write(const WorkoutSessionsCompanion(templateId: Value(null)));
+      }
+
+      // 3. Remove a ficha em si
       await (_db.delete(
         _db.workoutTemplates,
       )..where((t) => t.id.equals(templateId))).go();
 
-      // Limpa upserts pendentes da SyncQueue para os filhos e a própria ficha
+      // 4. Limpa upserts pendentes da SyncQueue para os filhos e a própria ficha
       if (childIds.isNotEmpty) {
         await (_db.delete(_db.syncQueue)..where(
               (q) =>
@@ -190,6 +266,24 @@ class WorkoutTemplateLocalDataSource {
                 q.recordId.equals(templateId),
           ))
           .go();
+
+      // 5. Ajusta upserts de workout_sessions pendentes na SyncQueue que apontem para a ficha excluída
+      final pendingSessionUpserts =
+          await (_db.select(_db.syncQueue)..where(
+                (q) =>
+                    q.targetTable.equals('workout_sessions') &
+                    q.operation.equals('upsert'),
+              ))
+              .get();
+
+      for (final entry in pendingSessionUpserts) {
+        final payload = jsonDecode(entry.payload) as Map<String, dynamic>;
+        if (payload['template_id'] == templateId) {
+          payload['template_id'] = null;
+          await (_db.update(_db.syncQueue)..where((q) => q.id.equals(entry.id)))
+              .write(SyncQueueCompanion(payload: Value(jsonEncode(payload))));
+        }
+      }
 
       return childIds;
     });

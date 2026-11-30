@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:olimpus/core/constants/app_constants.dart';
+import 'package:olimpus/core/database/exercise_uuid_resolver.dart';
 import 'package:olimpus/core/database/sync/sync_queue_service.dart';
 import 'package:olimpus/core/utils/uuid_v4.dart';
 import 'package:olimpus/features/workout/data/datasources/catalog_revision_store.dart';
@@ -16,12 +17,14 @@ class WorkoutTemplateRepositoryImpl implements IWorkoutTemplateRepository {
     required this._syncQueueService,
     required this._catalogRevisionStore,
     this._catalogRemoteDataSource,
+    this._exerciseUuidResolver,
   });
 
   final WorkoutTemplateLocalDataSource _localDataSource;
   final SyncQueueService _syncQueueService;
   final CatalogRevisionStore _catalogRevisionStore;
   final IExerciseCatalogRemoteDataSource? _catalogRemoteDataSource;
+  final IExerciseUuidResolver? _exerciseUuidResolver;
 
   @override
   Stream<List<WorkoutTemplateEntity>> watchTemplates(String userId) {
@@ -65,17 +68,13 @@ class WorkoutTemplateRepositoryImpl implements IWorkoutTemplateRepository {
     // 3. Enfileira upserts dos exercícios da ficha preservando sort_order, target_sets e target_reps
     for (final item in saved.exercises) {
       var remoteExerciseId = item.exerciseId;
-      if (!UuidV4.isValid(remoteExerciseId) &&
-          _catalogRemoteDataSource != null) {
-        try {
-          final resolved = await _catalogRemoteDataSource.resolveExerciseUuid(
-            remoteExerciseId,
-          );
-          if (resolved != null && UuidV4.isValid(resolved)) {
-            remoteExerciseId = resolved;
-          }
-        } on Object {
-          // Offline ou falha de rede: mantém o ID atual na fila
+      if (!UuidV4.isValid(remoteExerciseId) && _exerciseUuidResolver != null) {
+        final resolved = await _exerciseUuidResolver.resolve(
+          remoteExerciseId,
+          allowRemote: false,
+        );
+        if (resolved != null && UuidV4.isValid(resolved)) {
+          remoteExerciseId = resolved;
         }
       }
 
