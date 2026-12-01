@@ -69,11 +69,14 @@ dev_dependencies:
   mocktail: ^1.0.0
   # Usado apenas por scripts de desenvolvimento em tool/
   http: ^1.2.0
+  flutter_launcher_icons: ^0.14.4
+  flutter_native_splash: ^2.4.8
 
 flutter:
   uses-material-design: true
 
   assets:
+    - assets/branding/
     - assets/data/
     - assets/illustrations/
     # - assets/gifs/  # Removido para evitar inchar o tamanho do instalador
