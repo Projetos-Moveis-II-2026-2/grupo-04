@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olimpus/core/providers.dart';
+import 'package:olimpus/core/theme/app_colors.dart';
 import 'package:olimpus/features/auth/domain/entities/app_user.dart';
 import 'package:olimpus/features/auth/presentation/pages/settings_page.dart';
 import 'package:olimpus/features/auth/presentation/providers/auth_providers.dart';
@@ -106,5 +107,61 @@ void main() {
     await tester.tap(find.text('Iniciar descanso ao concluir série'));
     await tester.pumpAndSettle();
     expect(prefs.getBool('rest_timer_auto_start'), isFalse);
+  });
+
+  testWidgets('exibe e permite alternar entre claro/preto e paletas de cor', (
+    tester,
+  ) async {
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        currentUserProvider.overrideWithValue(testUser),
+        userProfileProvider.overrideWith((ref) async => null),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: SettingsPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cor do tema'), findsOneWidget);
+    expect(find.text('Verde'), findsOneWidget);
+    expect(find.text('Azul'), findsOneWidget);
+    expect(find.text('Roxo'), findsOneWidget);
+    expect(container.read(themePaletteProvider), AppColorPalette.green);
+
+    await tester.tap(find.byKey(const ValueKey('palette-option-blue')));
+    await tester.pumpAndSettle();
+    expect(container.read(themePaletteProvider), AppColorPalette.blue);
+    expect(prefs.getString('themePalette'), 'blue');
+
+    await tester.tap(find.byKey(const ValueKey('palette-option-purple')));
+    await tester.pumpAndSettle();
+    expect(container.read(themePaletteProvider), AppColorPalette.purple);
+    expect(prefs.getString('themePalette'), 'purple');
+
+    // Tema padrão é preto (ThemeMode.dark); alterna para claro e volta para preto
+    expect(container.read(themeProvider), ThemeMode.dark);
+    expect(find.text('Modo Preto'), findsOneWidget);
+
+    final themeTile = find.byKey(const ValueKey('settings-theme-mode'));
+    await tester.tap(
+      find.descendant(of: themeTile, matching: find.byType(Switch)),
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(themeProvider), ThemeMode.light);
+    expect(find.text('Modo Claro'), findsOneWidget);
+
+    await tester.tap(
+      find.descendant(of: themeTile, matching: find.byType(Switch)),
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(themeProvider), ThemeMode.dark);
+    expect(find.text('Modo Preto'), findsOneWidget);
   });
 }

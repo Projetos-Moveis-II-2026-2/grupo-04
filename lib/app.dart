@@ -21,12 +21,14 @@ class MainApp extends ConsumerWidget {
     ref.watch(waterReminderBindingProvider);
 
     final themeMode = ref.watch(themeProvider);
+    final palette = ref.watch(themePaletteProvider);
     final router = ref.watch(appRouterProvider);
 
     return MaterialApp.router(
       title: 'Olimpus',
-      theme: AppTheme.light,
-      darkTheme: AppTheme.dark,
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.lightFor(palette),
+      darkTheme: AppTheme.darkFor(palette),
       themeMode: themeMode,
       routerConfig: router,
     );
