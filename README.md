@@ -80,16 +80,17 @@ Status conferido no código de `lib/` (telas, widgets e serviços efetivamente r
 | Funcionalidade | Status | Situação verificada no código |
 |----------------|--------|-------------------------------|
 | Autenticação | Pronto | Cadastro, confirmação de e-mail pendente, login, logout, recuperação e redefinição de senha (deep link `olimpus://auth/*`) e exclusão de conta pela Edge Function `delete-account`. |
-| Onboarding e perfil | Pronto | Tela de configuração inicial (nome, peso e meta diária de água) obrigatória no primeiro acesso; perfil salvo no Supabase. |
-| Navegação e tema | Pronto | `go_router` com redirecionamento por autenticação e onboarding; barra inferior com Início, Treinos, Exercícios e Progresso; tema claro/escuro; configurações (tema, vibração, som de feedback, meta de água, sair, excluir conta). |
-| Biblioteca de exercícios | Pronto (catálogo local) | Lista com busca e filtro por grupo muscular, detalhes e textos em pt-BR. O catálogo vem dos assets `assets/data/exercises.json` e `exercises_pt.json` (classe `ExerciseRemoteDataSourceFake`) e é guardado em cache no Drift; o app não lê a tabela `exercise_library` do Supabase. |
-| Hidratação | Pronto | Registro rápido (+250 ml, +500 ml e valor livre), remoção, meta diária editável, total do dia, gráfico semanal e histórico. Gravação no Drift com enfileiramento na `SyncQueue`. |
-| Treino livre | Parcial | Escolha de exercício, registro de séries (carga e repetições), timer de descanso fixo de 1 minuto e conclusão do treino. A gravação é feita **apenas no Drift**: `FreeWorkoutRepository` não enfileira nada na `SyncQueue`, então os treinos não sobem para o Supabase. |
-| Fichas de treino (templates) | Pendente | A aba Treinos lista apenas o "Treino livre". A rota `/workout/:id` é um placeholder ("Detalhes da ficha de treino"); não há tela para criar, editar ou executar fichas. Existem só a tabela `workout_templates` e o pull inicial do Supabase. |
+| Onboarding e perfil | Pronto | Configuração inicial obrigatória no primeiro acesso (nome, peso, meta diária de água com sugestão pelo peso e nível de experiência); perfil salvo no Supabase. |
+| Navegação e tema | Pronto | `go_router` com redirecionamento por autenticação e onboarding; barra inferior com Início, Treinos, Exercícios e Progresso; tema claro/escuro; configurações (tema, vibração, som de feedback, descanso entre séries, lembretes de água, meta de água, créditos, sair, excluir conta). |
+| Biblioteca de exercícios | Pronto | Lista com busca e filtros por grupo muscular, equipamento e nível, detalhes com textos em pt-BR e opção de usar o exercício em uma ficha. O cache no Drift é preenchido a partir dos assets `assets/data/exercises.json` e `exercises_pt.json` (classe `ExerciseRemoteDataSourceFake`) e atualizado com a tabela `exercise_library` do Supabase pelo fluxo de fichas e pela sincronização. |
+| Hidratação | Pronto | Registro rápido (+250 ml, +500 ml e valor livre), remoção, meta diária editável, total do dia, gráfico semanal e histórico. O consumo é gravado no Drift e enfileirado na `SyncQueue`; a meta é salva no aparelho e enviada direto ao Supabase, sem nova tentativa se estiver offline. |
+| Treino livre | Parcial | Escolha de exercício, registro de séries (carga e repetições), timer de descanso fixo de 1 minuto e conclusão do treino. Não mostra a carga anterior e grava **apenas no Drift**: `FreeWorkoutRepository` não enfileira nada na `SyncQueue`, então esses treinos não sobem para o Supabase. |
+| Fichas de treino (templates) | Pronto | Criação, edição, reordenação e exclusão de fichas, com séries e repetições alvo, substituição de exercícios e início do treino pela ficha. |
+| Execução do treino por ficha | Pronto | Registro de séries com a carga anterior lado a lado, volume atual e anterior por exercício, volume total, inclusão de séries, substituição de exercício e cronômetro de descanso configurável (30 a 180 s). |
 | Progresso | Pronto | Sequência (streak), calendário mensal, resumo do mês e visão de evolução por treino (seletor de fichas com volume total por sessão, filtro por grupos musculares, busca e lista com detalhe de carga por exercício), lidos do Drift. Os dados dependem de treinos registrados. O gerador de dados de demonstração só aparece em modo debug. |
-| Sincronização offline | Parcial | `SyncQueue` com retry e backoff exponencial, dreno automático ao reconectar e pull inicial do Supabase. Em produção, **somente `water_intake` é enfileirado**; treinos não. |
-| IA: sugestão de carga | Parcial | Backend pronto (Edge Function `suggest-load`, `AiDatasource`, `suggestionProvider`) e o widget `LoadSuggestionBadge` existe, mas **nenhuma tela o utiliza**. |
-| IA: substituição de exercício | Parcial | Backend pronto (RPC `find_substitutes`, Edge Function `suggest-substitute`, `substitutesProvider`) e `showSubstitutionSheet` existe, mas **nenhuma tela o chama**. |
+| Sincronização offline | Parcial | `SyncQueue` com retry e backoff exponencial, dreno automático ao reconectar e pull inicial do Supabase. Fichas, treinos por ficha (sessões e séries) e consumo de água são enfileirados; o treino livre não. |
+| IA: sugestão de carga | Pronto | Ícone no cartão de cada exercício da execução abre um painel com a sugestão da Edge Function `suggest-load`; "Aplicar nas séries" preenche as séries não concluídas. A IA só é chamada por toque do usuário, com limite de uma sugestão por exercício a cada 7 dias. |
+| IA: substituição de exercício | Pronto | Disponível na execução do treino e na edição da ficha; busca pela RPC `find_substitutes`, com a Edge Function `suggest-substitute` como alternativa. |
 | Notificações e lembretes | Parcial | Lembretes de hidratação implementados (#46): agendamento local recorrente, intervalo e janela configuráveis, silenciamento no restante do dia ao atingir a meta (Android), sobrevivência a reboot, sincronização com fuso horário e redirecionamento ao tocar para a tela de Hidratação (`/water`). Lembretes de treino continuam pendentes. |
 
 > ### Notificações locais de hidratação e limitações conhecidas
@@ -138,7 +139,7 @@ Versões conforme o [`pubspec.yaml`](pubspec.yaml).
 | `drift` | `^2.34.4` | Banco local SQLite para uso offline e `SyncQueue`. |
 | `sqlite3_flutter_libs` | `^0.5.0` | Binários do SQLite para o Drift. |
 | `path_provider` | `^2.1.0` | Localização do arquivo do banco local. |
-| `shared_preferences` | `^2.5.0` | Preferências simples (tema, meta de água, estado de sincronização). |
+| `shared_preferences` | `^2.5.0` | Preferências simples (tema, meta de água, descanso, cache da IA, estado de sincronização). |
 | `connectivity_plus` | `^7.3.1` | Detecta a conexão para drenar a fila de sincronização. |
 | `dio` | `^5.7.0` | Cliente HTTP com interceptors de erro e retry. Configurado em `core/network/`; as features ainda não o consomem. |
 | `fl_chart` | `^1.2.0` | Gráficos de água e de evolução de carga. |
@@ -146,8 +147,9 @@ Versões conforme o [`pubspec.yaml`](pubspec.yaml).
 | `intl` | `^0.19.0` | Formatação de datas e números em pt-BR. |
 | `equatable` | `^2.0.0` | Igualdade por valor nas entidades. |
 | `json_annotation`, `freezed_annotation` | `^4.9.0`, `^3.1.0` | Serialização e modelos imutáveis. |
-| `shimmer` | `^3.0.0` | Declarada; ainda não usada em `lib/`. |
-| `flutter_local_notifications`, `permission_handler`, `flutter_timezone`, `timezone` | `^22.3.0`, `^13.0.1`, `^5.1.0`, `^0.11.0` | Notificações locais e sincronização de fusos horários nos lembretes de hidratação. |
+| `shimmer` | `^3.0.0` | Skeletons de carregamento. |
+| `flutter_svg` | `^2.0.17` | Ilustrações das telas de autenticação. |
+| `flutter_local_notifications`, `permission_handler`, `flutter_timezone`, `timezone` | `^22.3.0`, `^13.0.1`, `^5.1.0`, `^0.11.0` | Notificações locais e sincronização de fusos horários nos lembretes de hidratação e no aviso de fim de descanso. |
 
 Desenvolvimento: `build_runner`, `drift_dev` (geração do código do Drift), `mocktail` (mocks), `flutter_lints` e `riverpod_lint` (análise estática). Também constam `json_serializable`, `freezed` e `riverpod_generator`.
 
@@ -248,6 +250,10 @@ Migrações em [`supabase/migrations/`](supabase/migrations/):
 | `20260907035000_find_substitutes.sql` | Função `find_substitutes()` para sugerir substitutos. |
 | `20260907040000_grants_repair.sql` | Reparo de permissões. |
 | `20260915180000_fix_profiles_cascade.sql` | Ajuste de cascade em `profiles`. |
+| `20261124000000_exercise_media.sql` | Bucket público `exercise-media` para as imagens dos exercícios. |
+| `20261125000000_exercise_library_pt_br.sql` | Nomes e instruções do catálogo em pt-BR. |
+| `20261125010000_exercise_media_frames.sql` | Quadros JPG no bucket e atualização de `image_urls`. |
+| `20261130160000_workout_sessions_template_set_null.sql` | Preserva o histórico ao excluir uma ficha (`ON DELETE SET NULL`). |
 
 **Seed:** a carga inicial de exercícios é aplicada pela própria migração `20260906231952_seed_exercises.sql`. Os arquivos em [`supabase/seed/`](supabase/seed/) (`exercises.json` e o gerador `import-exercises.ps1`) são a origem desse seed; o `config.toml` aponta para `./seed.sql`, arquivo que não existe no repositório.
 
@@ -372,7 +378,7 @@ O projeto segue a abordagem **feature-first**, inspirada em Clean Architecture. 
 Decisões principais:
 
 - **Riverpod** é o gerenciador de estado **e** o container de injeção de dependência (não há `get_it`).
-- **Repository Pattern:** os repositórios têm contratos no domínio (por exemplo, `IAuthRepository`, `IWaterRepository`) e implementações em `data/`. Há exceções ainda não adequadas: `free_workout_page.dart`, `load_suggestion_badge.dart` e `substitution_sheet.dart` importam classes de `data/` diretamente.
+- **Repository Pattern:** os repositórios têm contratos no domínio (por exemplo, `IAuthRepository`, `IWaterRepository`) e implementações em `data/`. Há uma exceção ainda não adequada: `free_workout_page.dart` importa uma classe de `data/` diretamente.
 - **go_router** centraliza a navegação em `lib/router/app_router.dart`, com redirecionamentos por estado de autenticação e de onboarding, e `StatefulShellRoute` para a barra de navegação inferior.
 - **Offline-first com Drift e SyncQueue:** as escritas vão primeiro para o SQLite local; operações sincronizáveis entram na tabela `sync_queue` e são enviadas ao Supabase em ordem (FIFO), com retry e backoff exponencial, ao reconectar. Na inicialização, o `InitialSyncService` faz o pull inicial dos dados do usuário.
 - **Supabase** fornece autenticação, Postgres com RLS, RPC e Edge Functions.
@@ -384,10 +390,12 @@ Decisões principais:
 │   ├── app.dart                   # MaterialApp.router, tema e bindings de sincronização
 │   ├── router/                    # go_router e barra de navegação inferior
 │   ├── core/
+│   │   ├── ai/                    # Cache das respostas de IA
 │   │   ├── constants/             # URL e chave pública do Supabase, constantes do app
 │   │   ├── database/              # Drift: AppDatabase, tabelas, conexões e sync/ (SyncQueue)
 │   │   ├── errors/                # Exceções do app
 │   │   ├── network/               # Dio, interceptors e conectividade
+│   │   ├── notifications/         # Notificações locais e permissões
 │   │   ├── providers/             # Providers compartilhados (Supabase, Dio, tema, rede)
 │   │   ├── theme/                 # Cores e temas claro/escuro
 │   │   ├── utils/                 # Validadores, UUID, feedback de UI
@@ -396,7 +404,7 @@ Decisões principais:
 │       ├── auth/                  # Cadastro, login, recuperação de senha, configurações
 │       ├── profile/               # Onboarding e perfil do usuário
 │       ├── exercise/              # Biblioteca de exercícios e substituição por IA
-│       ├── workout/               # Treino livre e sugestão de carga por IA
+│       ├── workout/               # Fichas, execução, treino livre e sugestão de carga por IA
 │       ├── water/                 # Hidratação
 │       └── progress/              # Sequência, calendário e gráficos de evolução
 │           └── {data,domain,presentation}/
@@ -407,6 +415,7 @@ Decisões principais:
 │   ├── functions/                 # Edge Functions (Deno)
 │   └── seed/                      # Origem do seed de exercícios
 ├── assets/data/                   # Catálogo de exercícios (en e pt-BR)
+├── assets/illustrations/          # Ilustrações das telas de autenticação
 ├── tool/                          # Scripts de desenvolvimento (cobertura, dados de exercícios)
 ├── docs/                          # Documentação do projeto
 ├── android/ ios/ web/ linux/ macos/ windows/
@@ -481,7 +490,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' "$BASE/3_4_Sit-Up/thumbnail.webp" # 20
 
 O `applicationId` (e o `namespace`) do app Android é `br.unitins.olimpus`. O build `release` em `android/app/build.gradle.kts` é assinado com a configuração `release`, lida de `android/key.properties`. **Não há fallback para a chave de debug:** se `android/key.properties` não existir (ou estiver incompleto, ou apontar para um `.jks` inexistente), qualquer tarefa Gradle de release (por exemplo `flutter build appbundle --release`) falha com uma mensagem explicando o que falta. Debug, `flutter analyze`, testes e o CI não são afetados.
 
-> A keystore e o `key.properties` **nunca** devem ser versionados (já estão no `.gitignore`) nem compartilhados em chats, issues ou PRs. Este fluxo é a configuração prevista na issue [#57](https://github.com/Projetos-Moveis-II-2026-2/grupo-04/issues/57); a geração e o teste do `.aab` em um aparelho ou no teste fechado ainda precisam ser feitos por quem tem a keystore.
+> A keystore e o `key.properties` **nunca** devem ser versionados (já estão no `.gitignore`) nem compartilhados em chats, issues ou PRs. Este fluxo é a configuração da issue [#57](https://github.com/Projetos-Moveis-II-2026-2/grupo-04/issues/57). O app não será publicado na Play Store, então a instalação do `.aab` em teste fechado não foi verificada.
 
 ### 1. Gerar a keystore de upload
 
@@ -550,5 +559,6 @@ Antes de implementar qualquer issue, leia o [`docs/WORKFLOW_IA.md`](docs/WORKFLO
 | [`docs/PLANO_IMPLEMENTACAO.md`](docs/PLANO_IMPLEMENTACAO.md) | Arquitetura, uso do Supabase e etapas de desenvolvimento. |
 | [`docs/ANALISE_REQUISITOS_GAPS.md`](docs/ANALISE_REQUISITOS_GAPS.md) | Análise de requisitos, gaps e pontos de atenção técnica. |
 | [`docs/PLANO_TRADUCAO_EXERCICIOS.md`](docs/PLANO_TRADUCAO_EXERCICIOS.md) | Plano de tradução do catálogo de exercícios para pt-BR. |
+| [`docs/PLANO_TRADUCAO_SUPABASE.md`](docs/PLANO_TRADUCAO_SUPABASE.md) | Plano de tradução do catálogo no Supabase. |
 | [`docs/Projeto-Disciplina.md`](docs/Projeto-Disciplina.md) | Escopo e visão geral do projeto para a disciplina. |
 | [`docs/design-references/`](docs/design-references/) | Imagens de referência de design. |
