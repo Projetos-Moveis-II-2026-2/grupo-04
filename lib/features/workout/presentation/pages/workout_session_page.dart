@@ -3,11 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:olimpus/core/utils/ui_feedback_extension.dart';
 import 'package:olimpus/features/exercise/presentation/widgets/substitution_sheet.dart';
+import 'package:olimpus/features/workout/domain/entities/load_suggestion_result.dart';
 import 'package:olimpus/features/workout/domain/entities/workout_session_entity.dart';
 import 'package:olimpus/features/workout/domain/usecases/compute_volume.dart';
 import 'package:olimpus/features/workout/presentation/providers/rest_timer_providers.dart';
 import 'package:olimpus/features/workout/presentation/providers/workout_session_providers.dart';
-import 'package:olimpus/features/workout/presentation/widgets/load_suggestion_badge.dart';
+import 'package:olimpus/features/workout/presentation/widgets/load_suggestion_sheet.dart';
 import 'package:olimpus/features/workout/presentation/widgets/rest_timer_bar.dart';
 import 'package:olimpus/features/workout/presentation/widgets/session_set_row.dart';
 
@@ -44,7 +45,8 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
     return null;
   }
 
-  Future<void> _updateSet(SessionSet set) async {
+  /// Atualiza a série na tela e persiste; `false` se a gravação falhar.
+  Future<bool> _updateSet(SessionSet set) async {
     final justCompleted =
         set.completed && !(_lookup(set.id)?.completed ?? false);
     if (justCompleted && ref.read(restTimerSettingsProvider).autoStart) {
@@ -53,11 +55,62 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
     setState(() => _pending[set.id] = set);
     try {
       await ref.read(updateSessionSetUseCaseProvider)(set);
+      return true;
     } on Object catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => _pending.remove(set.id));
       context.showErrorSnackBar(e);
+      return false;
     }
+  }
+
+  Future<void> _openSuggestion(
+    SessionExercise exercise,
+    WorkoutSessionEntity session,
+  ) async {
+    final suggestion = await showLoadSuggestionSheet(
+      context,
+      ref,
+      suggestionKey: (userId: session.userId, exerciseId: exercise.exerciseId),
+      exerciseName: exercise.exerciseName,
+      canApply:
+          !session.isCompleted &&
+          exercise.sets.any((s) => !_current(s).completed),
+    );
+    if (suggestion == null || !mounted) return;
+    await _applySuggestion(exercise.exerciseId, suggestion);
+  }
+
+  /// Preenche peso e reps sugeridos nas séries não concluídas do exercício.
+  /// Um valor nulo mantém o que a série já tem.
+  Future<void> _applySuggestion(
+    String exerciseId,
+    LoadSuggestion suggestion,
+  ) async {
+    final session = ref
+        .read(workoutSessionStreamProvider(widget.sessionId))
+        .value;
+    if (session == null || session.isCompleted) return;
+    final targets = [
+      for (final e in session.exercises)
+        if (e.exerciseId == exerciseId)
+          for (final s in e.sets)
+            if (!_current(s).completed) _current(s),
+    ];
+    if (targets.isEmpty) return;
+
+    final saved = await Future.wait([
+      for (final s in targets)
+        _updateSet(
+          s.copyWith(
+            weightKg: suggestion.nextWeightKg,
+            reps: suggestion.nextReps,
+          ),
+        ),
+    ]);
+    // Em caso de falha, o snackbar de erro de _updateSet prevalece.
+    if (!mounted || saved.contains(false)) return;
+    context.showSuccessSnackBar('Sugestão aplicada nas séries pendentes.');
   }
 
   Future<void> _addSet(String exerciseId) async {
@@ -314,11 +367,15 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
                       color: theme.colorScheme.primary,
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      'Volume total: ${formatVolume(volume.total)} kg',
-                      key: const ValueKey('session-volume'),
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
+                    Flexible(
+                      child: Text(
+                        'Volume total: ${formatVolume(volume.total)} kg',
+                        key: const ValueKey('session-volume'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                   ],
@@ -334,7 +391,6 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
         itemBuilder: (context, index) {
           final exercise = session.exercises[index];
           return _ExerciseCard(
-            userId: session.userId,
             exercise: exercise,
             volumeKg: volume.of(exercise.exerciseId),
             previousVolumeKg: computeVolume.ofSets(exercise.previousSets),
@@ -343,6 +399,7 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
             onSetChanged: _updateSet,
             onAddSet: () => _addSet(exercise.exerciseId),
             onSubstitute: () => _substituteExercise(exercise, session),
+            onSuggestion: () => _openSuggestion(exercise, session),
           );
         },
       ),
@@ -378,7 +435,6 @@ class _WorkoutSessionPageState extends ConsumerState<WorkoutSessionPage> {
 
 class _ExerciseCard extends StatelessWidget {
   const _ExerciseCard({
-    required this.userId,
     required this.exercise,
     required this.volumeKg,
     required this.previousVolumeKg,
@@ -386,10 +442,10 @@ class _ExerciseCard extends StatelessWidget {
     required this.current,
     required this.onSetChanged,
     required this.onAddSet,
+    required this.onSuggestion,
     this.onSubstitute,
   });
 
-  final String userId;
   final SessionExercise exercise;
   final double volumeKg;
   final double previousVolumeKg;
@@ -397,12 +453,12 @@ class _ExerciseCard extends StatelessWidget {
   final SessionSet Function(SessionSet) current;
   final ValueChanged<SessionSet> onSetChanged;
   final VoidCallback onAddSet;
+  final VoidCallback onSuggestion;
   final VoidCallback? onSubstitute;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final previous = exercise.previousSets;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -422,6 +478,14 @@ class _ExerciseCard extends StatelessWidget {
                     ),
                   ),
                 ),
+                IconButton(
+                  key: ValueKey('ai-suggestion-btn-${exercise.exerciseId}'),
+                  icon: const Icon(Icons.auto_awesome),
+                  color: theme.colorScheme.primary,
+                  tooltip: 'Sugestão da IA',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onSuggestion,
+                ),
                 if (!readOnly && onSubstitute != null)
                   IconButton(
                     icon: const Icon(Icons.swap_horiz),
@@ -429,49 +493,42 @@ class _ExerciseCard extends StatelessWidget {
                     visualDensity: VisualDensity.compact,
                     onPressed: onSubstitute,
                   ),
+                // Largura limitada para o nome continuar legível em telas
+                // estreitas, mesmo com volume alto ou fonte ampliada.
                 Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        '${formatVolume(volumeKg)} kg',
-                        key: ValueKey('volume-${exercise.exerciseId}'),
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: theme.colorScheme.primary,
-                        ),
+                  padding: const EdgeInsets.only(left: 4, right: 8),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 120),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.topRight,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            '${formatVolume(volumeKg)} kg',
+                            key: ValueKey('volume-${exercise.exerciseId}'),
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.bold,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                          if (previousVolumeKg > 0)
+                            Text(
+                              'anterior: ${formatVolume(previousVolumeKg)} kg',
+                              key: ValueKey(
+                                'previous-volume-${exercise.exerciseId}',
+                              ),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                        ],
                       ),
-                      if (previousVolumeKg > 0)
-                        Text(
-                          'anterior: ${formatVolume(previousVolumeKg)} kg',
-                          key: ValueKey(
-                            'previous-volume-${exercise.exerciseId}',
-                          ),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                    ],
+                    ),
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              previous.isEmpty
-                  ? 'Primeira vez com este exercício'
-                  : 'Última sessão: ${previous.map((s) => '${formatKg(s.weightKg)}kg×${s.reps ?? '-'}').join(' · ')}',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: 8, right: 8),
-              child: LoadSuggestionBadge(
-                userId: userId,
-                exerciseId: exercise.exerciseId,
-              ),
             ),
             const SizedBox(height: 8),
             const SessionSetHeader(),

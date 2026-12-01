@@ -13,6 +13,7 @@ import 'package:olimpus/features/workout/presentation/pages/workout_session_page
 import 'package:olimpus/features/workout/presentation/providers/suggestion_provider.dart';
 import 'package:olimpus/features/workout/presentation/providers/workout_session_providers.dart';
 import 'package:olimpus/core/notifications/local_notification_service.dart';
+import 'package:olimpus/core/theme/app_theme.dart';
 import 'package:olimpus/core/providers.dart';
 import 'package:olimpus/features/workout/presentation/providers/rest_timer_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,6 +27,7 @@ class _FakeSessionRepository implements IWorkoutSessionRepository {
   final updates = <SessionSet>[];
   var completed = false;
   var discarded = false;
+  var failUpdates = false;
 
   void _emit() => _controller.add(session);
 
@@ -37,12 +39,14 @@ class _FakeSessionRepository implements IWorkoutSessionRepository {
 
   @override
   Future<void> updateSet(SessionSet set) async {
+    if (failUpdates) throw Exception('falha ao gravar');
     updates.add(set);
     session = WorkoutSessionEntity(
       id: session.id,
       userId: session.userId,
       templateName: session.templateName,
       startedAt: session.startedAt,
+      completedAt: session.completedAt,
       exercises: [
         for (final e in session.exercises)
           SessionExercise(
@@ -119,6 +123,10 @@ class _Clock {
 }
 
 class _SpyLoadSuggestionRepository implements ILoadSuggestionRepository {
+  _SpyLoadSuggestionRepository({this.nextWeightKg = 62.5, this.nextReps = 12});
+
+  final double? nextWeightKg;
+  final int? nextReps;
   final calls = <(String, String)>[];
 
   @override
@@ -128,11 +136,11 @@ class _SpyLoadSuggestionRepository implements ILoadSuggestionRepository {
   }) async {
     calls.add((userId, exerciseId));
     return LoadSuggestionResult(
-      suggestion: const LoadSuggestion(
+      suggestion: LoadSuggestion(
         suggestIncrease: true,
         recommendation: 'Suba 2,5 kg na próxima série.',
-        nextWeightKg: 62.5,
-        nextReps: 10,
+        nextWeightKg: nextWeightKg,
+        nextReps: nextReps,
       ),
       fetchedAt: DateTime(2026, 11, 25, 10),
       nextAvailableAt: DateTime(2026, 12, 2, 10),
@@ -226,7 +234,7 @@ void main() {
 
     expect(find.text('Treino A'), findsOneWidget);
     expect(find.text('Supino reto'), findsOneWidget);
-    expect(find.text('Última sessão: 60kg×10'), findsOneWidget);
+    expect(find.textContaining('Última sessão'), findsNothing);
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('previous-a'))).data,
       '60×10',
@@ -535,37 +543,276 @@ void main() {
     expect(prefs.getInt('rest_timer_seconds'), 120);
   });
 
-  testWidgets(
-    'cartão de exercício exibe botão Sugestão da IA e só chama ao tocar',
-    (tester) async {
-      final spy = _SpyLoadSuggestionRepository();
+  group('sugestão da IA (cartão e "Aplicar nas séries")', () {
+    final aiButton = find.byKey(const ValueKey('ai-suggestion-btn-bench'));
+    final applyButton = find.text('Aplicar nas séries');
 
+    Future<void> pumpWithAi(
+      WidgetTester tester,
+      _SpyLoadSuggestionRepository spy, {
+      ThemeData? theme,
+    }) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             ...overrides(),
             loadSuggestionRepositoryProvider.overrideWithValue(spy),
           ],
-          child: const MaterialApp(home: WorkoutSessionPage(sessionId: 's1')),
+          child: MaterialApp(
+            theme: theme,
+            home: const WorkoutSessionPage(sessionId: 's1'),
+          ),
         ),
       );
       await tester.pumpAndSettle();
+    }
 
-      expect(find.text('Sugestão da IA'), findsOneWidget);
+    Future<void> openSheet(WidgetTester tester) async {
+      await tester.tap(aiButton);
+      await tester.pumpAndSettle();
+    }
+
+    void replaceSession({
+      DateTime? completedAt,
+      String name = 'Supino reto',
+      List<SessionSet>? previousSets,
+      required List<SessionSet> Function(List<SessionSet>) sets,
+    }) {
+      final session = repo.session;
+      final exercise = session.exercises.single;
+      repo.session = WorkoutSessionEntity(
+        id: session.id,
+        userId: session.userId,
+        templateName: session.templateName,
+        startedAt: session.startedAt,
+        completedAt: completedAt,
+        exercises: [
+          SessionExercise(
+            exerciseId: exercise.exerciseId,
+            exerciseName: name,
+            previousSets: previousSets ?? exercise.previousSets,
+            sets: sets(exercise.sets),
+          ),
+        ],
+      );
+    }
+
+    testWidgets('sem histórico não mostra linha nem volume anterior', (
+      tester,
+    ) async {
+      replaceSession(previousSets: const [], sets: (s) => s);
+      await pumpWithAi(tester, _SpyLoadSuggestionRepository());
+
+      expect(find.textContaining('Última sessão'), findsNothing);
+      expect(find.textContaining('Primeira vez'), findsNothing);
+      expect(find.byKey(const ValueKey('previous-volume-bench')), findsNothing);
+    });
+
+    testWidgets('só chama a IA ao tocar no ícone, uma única vez', (
+      tester,
+    ) async {
+      final spy = _SpyLoadSuggestionRepository();
+      await pumpWithAi(tester, spy);
+
+      expect(find.byTooltip('Sugestão da IA'), findsOneWidget);
+      expect(find.text('Sugestão da IA'), findsNothing);
       expect(spy.calls, isEmpty);
 
-      // Interagir com séries não dispara chamada da IA.
+      // Interagir com séries (reconstrói a tela) não dispara chamada.
       await tester.tap(find.byKey(const ValueKey('done-a')));
       await tester.pumpAndSettle();
       expect(spy.calls, isEmpty);
 
-      // Tocar no botão chama a IA exatamente uma vez com userId e exerciseId.
-      await tester.tap(find.byKey(const ValueKey('ai-suggestion-btn-bench')));
+      await openSheet(tester);
+      expect(spy.calls, [('u1', 'bench')]);
+      expect(find.text('Pode aumentar a carga'), findsOneWidget);
+      expect(find.text('Suba 2,5 kg na próxima série.'), findsOneWidget);
+
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      await openSheet(tester);
+      expect(spy.calls, hasLength(1));
+    });
+
+    testWidgets('"Aplicar" altera só as séries pendentes, sem concluí-las', (
+      tester,
+    ) async {
+      replaceSession(
+        sets: (sets) => [
+          sets[0].copyWith(completed: true),
+          sets[1],
+          const SessionSet(
+            id: 'c',
+            sessionId: 's1',
+            exerciseId: 'bench',
+            setNumber: 3,
+          ),
+        ],
+      );
+      await pumpWithAi(tester, _SpyLoadSuggestionRepository());
+      await openSheet(tester);
+
+      await tester.tap(applyButton);
       await tester.pumpAndSettle();
 
-      expect(spy.calls, [('u1', 'bench')]);
-      expect(find.text('Pode aumentar a carga!'), findsOneWidget);
-      expect(find.text('Suba 2,5 kg na próxima série.'), findsOneWidget);
-    },
-  );
+      expect(applyButton, findsNothing);
+      expect(
+        find.text('Sugestão aplicada nas séries pendentes.'),
+        findsOneWidget,
+      );
+      expect(repo.updates.map((s) => s.id), ['b', 'c']);
+      for (final s in repo.updates) {
+        expect((s.weightKg, s.reps, s.completed), (62.5, 12, false));
+      }
+      final done = repo.session.exercises.single.sets.first;
+      expect((done.weightKg, done.reps, done.completed), (60.0, 10, true));
+      for (final id in ['b', 'c']) {
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('weight-$id')),
+            matching: find.text('62.5'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('reps-$id')),
+            matching: find.text('12'),
+          ),
+          findsOneWidget,
+        );
+      }
+      // Aplicar não conclui série, logo não inicia o descanso.
+      expect(notifications.calls, isEmpty);
+    });
+
+    for (final (weight, reps, expected) in [
+      (62.5, null, (62.5, 10)),
+      (null, 12, (60.0, 12)),
+    ]) {
+      testWidgets('aplica só o valor sugerido ($weight, $reps)', (
+        tester,
+      ) async {
+        await pumpWithAi(
+          tester,
+          _SpyLoadSuggestionRepository(nextWeightKg: weight, nextReps: reps),
+        );
+        await openSheet(tester);
+        await tester.tap(applyButton);
+        await tester.pumpAndSettle();
+
+        expect(repo.updates, hasLength(2));
+        for (final s in repo.updates) {
+          expect((s.weightKg, s.reps), expected);
+        }
+      });
+    }
+
+    testWidgets('falha ao gravar mostra erro, reverte e não confirma', (
+      tester,
+    ) async {
+      repo.failUpdates = true;
+      await pumpWithAi(tester, _SpyLoadSuggestionRepository());
+      await openSheet(tester);
+      await tester.tap(applyButton);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(
+        find.text('Sugestão aplicada nas séries pendentes.'),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('weight-a')),
+          matching: find.text('60'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('sessão concluída mantém o ícone, sem botão de aplicar', (
+      tester,
+    ) async {
+      replaceSession(completedAt: DateTime(2026, 11, 25, 11), sets: (s) => s);
+      await pumpWithAi(tester, _SpyLoadSuggestionRepository());
+      expect(find.byTooltip('Substituir exercício'), findsNothing);
+
+      await openSheet(tester);
+      expect(find.text('Pode aumentar a carga'), findsOneWidget);
+      expect(applyButton, findsNothing);
+    });
+
+    testWidgets('sem série pendente não há botão de aplicar', (tester) async {
+      replaceSession(
+        sets: (sets) => [for (final s in sets) s.copyWith(completed: true)],
+      );
+      await pumpWithAi(tester, _SpyLoadSuggestionRepository());
+      await openSheet(tester);
+
+      expect(find.text('Pode aumentar a carga'), findsOneWidget);
+      expect(applyButton, findsNothing);
+    });
+
+    testWidgets('sem valores sugeridos não há botão de aplicar', (
+      tester,
+    ) async {
+      await pumpWithAi(
+        tester,
+        _SpyLoadSuggestionRepository(nextWeightKg: null, nextReps: null),
+      );
+      await openSheet(tester);
+
+      expect(find.text('Pode aumentar a carga'), findsOneWidget);
+      expect(applyButton, findsNothing);
+    });
+
+    for (final theme in [AppTheme.light, AppTheme.dark]) {
+      testWidgets('nome longo quebra linha em 360 dp (${theme.brightness})', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        const name =
+            'Supino inclinado com halteres no banco ajustável pegada neutra';
+        replaceSession(
+          name: name,
+          previousSets: const [
+            SessionSet(
+              id: 'p1',
+              sessionId: 's0',
+              exerciseId: 'bench',
+              setNumber: 1,
+              weightKg: 999.5,
+              reps: 1000,
+              completed: true,
+            ),
+          ],
+          sets: (sets) => [
+            sets[0].copyWith(weightKg: 999.5, reps: 1000, completed: true),
+            sets[1],
+          ],
+        );
+
+        await pumpWithAi(tester, _SpyLoadSuggestionRepository(), theme: theme);
+        expect(tester.takeException(), isNull);
+        expect(tester.getSize(find.text(name)).height, greaterThan(40));
+        // O nome mantém largura útil ao lado dos ícones e dos volumes.
+        expect(tester.getSize(find.text(name)).width, greaterThan(90));
+        for (final key in ['volume-bench', 'previous-volume-bench']) {
+          expect(
+            tester.getRect(find.byKey(ValueKey(key))).right,
+            lessThanOrEqualTo(360),
+          );
+        }
+        expect(find.text('anterior: 999.500 kg'), findsOneWidget);
+
+        await openSheet(tester);
+        expect(tester.takeException(), isNull);
+        expect(applyButton, findsOneWidget);
+      });
+    }
+  });
 }
