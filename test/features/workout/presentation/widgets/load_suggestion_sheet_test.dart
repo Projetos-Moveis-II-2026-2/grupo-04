@@ -7,7 +7,7 @@ import 'package:olimpus/core/theme/app_theme.dart';
 import 'package:olimpus/features/workout/domain/entities/load_suggestion_result.dart';
 import 'package:olimpus/features/workout/domain/repositories/i_load_suggestion_repository.dart';
 import 'package:olimpus/features/workout/presentation/providers/suggestion_provider.dart';
-import 'package:olimpus/features/workout/presentation/widgets/load_suggestion_badge.dart';
+import 'package:olimpus/features/workout/presentation/widgets/load_suggestion_sheet.dart';
 
 class _FakeLoadSuggestionRepository implements ILoadSuggestionRepository {
   _FakeLoadSuggestionRepository(this.handler);
@@ -51,92 +51,155 @@ void main() {
   Widget buildApp({
     required _FakeLoadSuggestionRepository repo,
     ThemeData? theme,
-    String exerciseId = 'bench',
+    bool canApply = true,
+    ValueChanged<LoadSuggestion?>? onClosed,
   }) {
     return ProviderScope(
       overrides: [loadSuggestionRepositoryProvider.overrideWithValue(repo)],
       child: MaterialApp(
         theme: theme ?? AppTheme.light,
         home: Scaffold(
-          body: Padding(
-            padding: const EdgeInsets.all(12),
-            child: LoadSuggestionBadge(userId: 'u1', exerciseId: exerciseId),
+          body: Consumer(
+            builder: (context, ref, _) => TextButton(
+              onPressed: () async {
+                final applied = await showLoadSuggestionSheet(
+                  context,
+                  ref,
+                  suggestionKey: (userId: 'u1', exerciseId: 'bench'),
+                  exerciseName: 'Supino reto',
+                  canApply: canApply,
+                );
+                onClosed?.call(applied);
+              },
+              child: const Text('abrir'),
+            ),
           ),
         ),
       ),
     );
   }
 
-  testWidgets(
-    'não chama a IA ao montar, reconstruir ou rolar a lista — só ao tocar no botão',
-    (tester) async {
-      final repo = _FakeLoadSuggestionRepository(
+  _FakeLoadSuggestionRepository repoWith(LoadSuggestion suggestion) =>
+      _FakeLoadSuggestionRepository(
         ({required userId, required exerciseId}) async => LoadSuggestionResult(
-          suggestion: increaseSuggestion,
+          suggestion: suggestion,
           fetchedAt: fetchedAt,
           nextAvailableAt: nextAvailableAt,
         ),
       );
 
-      final rebuildNotifier = ValueNotifier<int>(0);
-      addTearDown(rebuildNotifier.dispose);
+  Future<void> open(WidgetTester tester) async {
+    await tester.tap(find.text('abrir'));
+    await tester.pumpAndSettle();
+  }
 
+  Future<void> close(WidgetTester tester) async {
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'abrir chama a IA uma única vez; reabrir mostra o resultado já carregado',
+    (tester) async {
+      final repo = repoWith(increaseSuggestion);
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+      expect(repo.callCount, 0);
+
+      await open(tester);
+      expect(repo.callCount, 1);
+      expect(find.text('Supino reto'), findsOneWidget);
+      expect(find.text('Pode aumentar a carga'), findsOneWidget);
+      expect(find.text('62,5 kg × 10'), findsOneWidget);
+      expect(find.text(increaseSuggestion.recommendation), findsOneWidget);
+      expect(find.text('Nova sugestão em 27/11'), findsOneWidget);
+      expect(find.textContaining('20/11'), findsNothing);
+
+      await close(tester);
+      expect(find.text('Pode aumentar a carga'), findsNothing);
+      await open(tester);
+
+      expect(repo.callCount, 1);
+      expect(find.text('Pode aumentar a carga'), findsOneWidget);
+    },
+  );
+
+  testWidgets('"Aplicar nas séries" fecha o painel e devolve a sugestão', (
+    tester,
+  ) async {
+    LoadSuggestion? applied;
+    await tester.pumpWidget(
+      buildApp(
+        repo: repoWith(increaseSuggestion),
+        onClosed: (s) => applied = s,
+      ),
+    );
+    await open(tester);
+
+    await tester.tap(find.text('Aplicar nas séries'));
+    await tester.pumpAndSettle();
+
+    expect(applied, increaseSuggestion);
+    expect(find.text('Pode aumentar a carga'), findsNothing);
+  });
+
+  testWidgets('sem canApply o botão de aplicar não aparece', (tester) async {
+    await tester.pumpWidget(
+      buildApp(repo: repoWith(increaseSuggestion), canApply: false),
+    );
+    await open(tester);
+
+    expect(find.text('62,5 kg × 10'), findsOneWidget);
+    expect(find.text('Aplicar nas séries'), findsNothing);
+  });
+
+  testWidgets('sem carga nem reps sugeridas não há destaque nem botão', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      buildApp(
+        repo: repoWith(
+          const LoadSuggestion(
+            suggestIncrease: false,
+            recommendation: 'Foque na execução.',
+            nextWeightKg: null,
+            nextReps: null,
+          ),
+        ),
+      ),
+    );
+    await open(tester);
+
+    expect(find.text('Foque na execução.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('ai-suggestion-values')), findsNothing);
+    expect(find.text('Aplicar nas séries'), findsNothing);
+  });
+
+  for (final (weight, reps, label) in [
+    (61.25, null, '61,25 kg'),
+    (null, 8, '8 reps'),
+  ]) {
+    testWidgets('com um único valor sugerido destaca "$label"', (tester) async {
       await tester.pumpWidget(
-        ProviderScope(
-          overrides: [loadSuggestionRepositoryProvider.overrideWithValue(repo)],
-          child: MaterialApp(
-            theme: AppTheme.light,
-            home: Scaffold(
-              body: ValueListenableBuilder<int>(
-                valueListenable: rebuildNotifier,
-                builder: (_, tick, _) => ListView.builder(
-                  itemCount: 20,
-                  itemBuilder: (_, index) => Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Exercício $index ($tick)'),
-                        LoadSuggestionBadge(
-                          userId: 'u1',
-                          exerciseId: 'ex-$index',
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+        buildApp(
+          repo: repoWith(
+            LoadSuggestion(
+              suggestIncrease: true,
+              recommendation: '',
+              nextWeightKg: weight,
+              nextReps: reps,
             ),
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await open(tester);
 
-      // Reconstruir o widget pai e rolar a lista não disparam chamadas.
-      rebuildNotifier.value++;
-      await tester.pumpAndSettle();
-      await tester.drag(find.byType(ListView), const Offset(0, -600));
-      await tester.pumpAndSettle();
-      await tester.drag(find.byType(ListView), const Offset(0, 600));
-      await tester.pumpAndSettle();
+      expect(find.text(label), findsOneWidget);
+      expect(find.text('Aplicar nas séries'), findsOneWidget);
+    });
+  }
 
-      expect(repo.callCount, 0);
-      expect(
-        find.byKey(const ValueKey('ai-suggestion-btn-ex-0')),
-        findsOneWidget,
-      );
-
-      // Só chama quando o usuário toca no botão.
-      await tester.tap(find.byKey(const ValueKey('ai-suggestion-btn-ex-0')));
-      await tester.pumpAndSettle();
-
-      expect(repo.callCount, 1);
-      expect(find.text('Pode aumentar a carga!'), findsOneWidget);
-      expect(find.textContaining('62,5 kg'), findsOneWidget);
-    },
-  );
-
-  testWidgets('mostra carregando e depois sugestão salva com datas', (
+  testWidgets('mostra carregando e depois a sugestão com uma única data', (
     tester,
   ) async {
     final completer = Completer<LoadSuggestionResult>();
@@ -145,8 +208,9 @@ void main() {
     );
 
     await tester.pumpWidget(buildApp(repo: repo));
-    await tester.tap(find.text('Sugestão da IA'));
+    await tester.tap(find.text('abrir'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.text('Calculando sugestão de carga…'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
@@ -162,11 +226,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Mantenha a carga'), findsOneWidget);
-    expect(find.textContaining('Salva em 20/11/2026'), findsOneWidget);
-    expect(
-      find.textContaining('Nova disponível em 27/11/2026'),
-      findsOneWidget,
-    );
+    expect(find.text('Nova sugestão em 27/11'), findsOneWidget);
+    expect(find.textContaining('20/11'), findsNothing);
   });
 
   testWidgets(
@@ -191,8 +252,7 @@ void main() {
       });
 
       await tester.pumpWidget(buildApp(repo: repo));
-      await tester.tap(find.text('Sugestão da IA'));
-      await tester.pumpAndSettle();
+      await open(tester);
 
       expect(
         find.textContaining('Conclua séries ou um treino'),
@@ -204,7 +264,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.callCount, 2);
-      expect(find.text('Pode aumentar a carga!'), findsOneWidget);
+      expect(find.text('Pode aumentar a carga'), findsOneWidget);
     },
   );
 
@@ -217,8 +277,7 @@ void main() {
     );
 
     await tester.pumpWidget(buildApp(repo: repo));
-    await tester.tap(find.text('Sugestão da IA'));
-    await tester.pumpAndSettle();
+    await open(tester);
 
     expect(find.textContaining('Sem conexão com a internet'), findsOneWidget);
     expect(find.text('Tentar de novo'), findsOneWidget);
@@ -236,8 +295,7 @@ void main() {
     );
 
     await tester.pumpWidget(buildApp(repo: repo));
-    await tester.tap(find.text('Sugestão da IA'));
-    await tester.pumpAndSettle();
+    await open(tester);
 
     expect(find.textContaining('Limite semanal atingido'), findsOneWidget);
     expect(find.textContaining('27/11/2026'), findsOneWidget);
@@ -253,8 +311,7 @@ void main() {
       );
 
       await tester.pumpWidget(buildApp(repo: repo));
-      await tester.tap(find.text('Sugestão da IA'));
-      await tester.pumpAndSettle();
+      await open(tester);
 
       expect(
         find.textContaining('Sugestão da IA indisponível no momento'),
@@ -292,11 +349,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Sugestão da IA'));
-        await tester.pumpAndSettle();
+        await open(tester);
 
         expect(tester.takeException(), isNull);
-        expect(find.text('Pode aumentar a carga!'), findsOneWidget);
+        expect(find.text('Pode aumentar a carga'), findsOneWidget);
       }
     },
   );
