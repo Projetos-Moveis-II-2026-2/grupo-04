@@ -1,0 +1,13 @@
+flutter_launcher_icons:
+  android: true
+  ios: true
+  remove_alpha_ios: true
+  image_path: "assets/branding/olimpus_logo.png"
+  adaptive_icon_background: "#000000"
+  adaptive_icon_foreground: "assets/branding/olimpus_icon_foreground.png"
+  adaptive_icon_monochrome: "assets/branding/olimpus_icon_monochrome.png"
+  web:
+    generate: true
+    image_path: "assets/branding/olimpus_logo.png"
+    background_color: "#000000"
+    theme_color: "#2E7D32"

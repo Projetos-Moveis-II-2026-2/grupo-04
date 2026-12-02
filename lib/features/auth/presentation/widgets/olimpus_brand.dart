@@ -2,11 +2,9 @@ import 'package:flutter/material.dart';
 
 /// Componente único de marca Olimpus.
 ///
-/// Exibe o ícone provisório e o nome do app.
+/// Exibe o logotipo oficial (`assets/branding/olimpus_badge.png`) e o nome do app.
 /// Utiliza [Wrap] para permitir adaptação fluida em caso de fontes ampliadas
 /// (acessibilidade / TextScaler) ou telas estreitas, sem gerar overflow.
-/// Este componente foi desenhado para ser trocado em um só lugar
-/// quando o logo definitivo da issue #130 for integrado.
 class OlimpusBrand extends StatelessWidget {
   const OlimpusBrand({super.key, this.compact = false});
 
@@ -17,6 +15,7 @@ class OlimpusBrand extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final logoSize = compact ? 28.0 : 36.0;
 
     return Semantics(
       label: 'Logotipo Olimpus',
@@ -26,23 +25,26 @@ class OlimpusBrand extends StatelessWidget {
         spacing: 8.0,
         runSpacing: 4.0,
         children: [
-          Container(
-            padding: EdgeInsets.all(compact ? 4 : 6),
-            decoration: BoxDecoration(
-              color: colorScheme.primaryContainer,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: colorScheme.primary.withValues(alpha: 0.15),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
+          ClipOval(
+            child: Image.asset(
+              'assets/branding/olimpus_badge.png',
+              width: logoSize,
+              height: logoSize,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => Container(
+                width: logoSize,
+                height: logoSize,
+                padding: EdgeInsets.all(compact ? 4 : 6),
+                decoration: BoxDecoration(
+                  color: colorScheme.primaryContainer,
+                  shape: BoxShape.circle,
                 ),
-              ],
-            ),
-            child: Icon(
-              Icons.fitness_center_rounded,
-              size: compact ? 16 : 20,
-              color: colorScheme.onPrimaryContainer,
+                child: Icon(
+                  Icons.fitness_center_rounded,
+                  size: compact ? 16 : 20,
+                  color: colorScheme.onPrimaryContainer,
+                ),
+              ),
             ),
           ),
           Text(
