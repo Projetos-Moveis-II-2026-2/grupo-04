@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:olimpus/core/providers/action_feedback_provider.dart';
+import 'package:olimpus/core/theme/app_colors.dart';
 
 import '../../../../core/providers.dart';
 
@@ -21,6 +22,7 @@ class SettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeProvider);
+    final selectedPalette = ref.watch(themePaletteProvider);
     final isDark =
         themeMode == ThemeMode.dark ||
         (themeMode == ThemeMode.system &&
@@ -100,18 +102,77 @@ class SettingsPage extends ConsumerWidget {
             const Divider(),
           ],
           ListTile(
+            key: const ValueKey('settings-theme-mode'),
             leading: Icon(isDark ? Icons.dark_mode : Icons.light_mode),
             title: const Text('Tema'),
             subtitle: Text(
               themeMode == ThemeMode.system
                   ? 'Seguir sistema'
                   : isDark
-                  ? 'Modo Escuro'
+                  ? 'Modo Preto'
                   : 'Modo Claro',
             ),
             trailing: Switch(
               value: isDark,
               onChanged: (_) => ref.read(themeProvider.notifier).toggle(),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.palette_outlined,
+                      size: 20,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      'Cor do tema',
+                      style: Theme.of(context).textTheme.bodyLarge,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final palette in AppColorPalette.values)
+                      ChoiceChip(
+                        key: ValueKey('palette-option-${palette.name}'),
+                        label: Text(palette.label),
+                        selected: palette == selectedPalette,
+                        showCheckmark: false,
+                        avatar: Container(
+                          width: 18,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            color: palette.seed,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.8),
+                              width: 1.5,
+                            ),
+                          ),
+                          child: palette == selectedPalette
+                              ? const Icon(
+                                  Icons.check,
+                                  size: 12,
+                                  color: Colors.white,
+                                )
+                              : null,
+                        ),
+                        onSelected: (_) => ref
+                            .read(themePaletteProvider.notifier)
+                            .setPalette(palette),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
           const Divider(),

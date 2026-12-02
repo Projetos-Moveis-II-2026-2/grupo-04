@@ -1,0 +1,13 @@
+flutter_native_splash:
+  color: "#F7FAF7"
+  image: assets/branding/olimpus_splash_light.png
+  color_dark: "#000000"
+  image_dark: assets/branding/olimpus_splash_dark.png
+  android_12:
+    color: "#F7FAF7"
+    image: assets/branding/olimpus_splash_light.png
+    icon_background_color: "#F7FAF7"
+    color_dark: "#000000"
+    image_dark: assets/branding/olimpus_splash_dark.png
+    icon_background_color_dark: "#000000"
+  web: true
